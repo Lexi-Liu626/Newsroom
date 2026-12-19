@@ -204,6 +204,8 @@ cd backend
 python -m pytest -q
 ```
 
+自动化测试使用模拟模型与搜索，不需要 API 密钥。`tests/conftest.py` 将临时数据库与缓存放在 `backend/.pytest_runtime/user-实际系统登录名/` 中，并已加入 Git 忽略规则。普通终端与自动运行环境分别使用自己的目录，避免 Windows 临时目录或缓存权限导致 `PermissionError: [WinError 5]`。目录内的 `tmp/` 由 pytest 管理，每次运行会清理，请只用于测试临时文件；显式传入 `--basetemp` 仍优先使用指定路径。
+
 ## 已实现接口
 
 | 方法 | 路径 | 说明 |

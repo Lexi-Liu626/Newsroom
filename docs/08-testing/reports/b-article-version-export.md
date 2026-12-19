@@ -43,3 +43,11 @@
 - 没有实现正式 Vue 前端、DOCX/PDF 格式或持久化工作流 Checkpointer。
 - 临时 `/demo` 使用独立内存运行器；本次版本和导出功能接入正式 `/tasks` 接口。
 - 不执行对外发布。
+
+## Windows 本地测试目录权限修复（2026-12-19）
+
+用户终端出现 `196 passed, 21 errors`，错误均为默认 `pytest-of-gaogao` 临时目录访问被拒绝（`WinError 5`）。普通终端与自动运行环境可能继承相同的 USERNAME，但实际 Windows 登录账户不同；pytest 在 Python 3.13 下创建的私有临时目录会导致两个账户互相无法访问。
+
+测试配置改为依据实际系统登录账户，在 `backend/.pytest_runtime/user-登录名/` 下分别保存临时数据库与缓存。共用父目录继承工作区权限，各账户只管理自己的测试文件；显式指定的 `--basetemp` 仍有效。未修改系统临时目录权限，也未修改业务逻辑。
+
+在 backend 目录使用原命令 `.\.venv\Scripts\python.exe -m pytest -q` 重新验证：**217 passed in 8.12s**，无错误、无警告。普通用户终端仍应使用同一命令复验。

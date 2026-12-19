@@ -14,6 +14,8 @@ venv/
 env/
 ENV/
 .pytest_cache/
+.pytest_tmp/
+.pytest_runtime/
 .mypy_cache/
 .ruff_cache/
 coverage.xml
