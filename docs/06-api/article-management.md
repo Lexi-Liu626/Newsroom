@@ -8,7 +8,6 @@
 
 ```powershell
 cd backend
-# 当前电脑已建立 .venv 并安装依赖，无须重复创建。
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
