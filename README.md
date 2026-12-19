@@ -106,21 +106,26 @@ Newsroom/
 
 ## 快速开始
 
-```bash
-# backend
+先在包含本 README 的 **Newsroom 仓库根目录**打开 PowerShell。如果终端位于外层 `Codenewsrood`，先执行 `cd Newsroom`。首次准备环境时执行：
+
+```powershell
 cd backend
-pip install -r requirements-dev.txt
-cp .env.example .env
-uvicorn app.main:app --reload
-
-# 运行后端测试
-python -m pytest -q
-
-# 联调页（启动后端后）
-# http://127.0.0.1:8000/demo
-
-# frontend（待实现）
-cd frontend && npm install && npm run dev
+if (-not (Test-Path .venv\Scripts\python.exe)) { python -m venv .venv }
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
+
+如果环境已经安装、终端已经位于 `backend`，直接执行上面的最后一行即可启动。
+
+启动后打开 **http://127.0.0.1:8000/**，会自动跳转到 `/docs` 接口操作页面。健康检查地址为 http://127.0.0.1:8000/api/news/health；临时联调页面为 http://127.0.0.1:8000/demo。
+
+前期自动化测试使用模拟模型和搜索，**不需要 API 密钥**。在 `backend` 目录执行：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+真实运行 Agent 工作流时才需要填写 `.env` 中的模型与搜索密钥。正式 Vue 前端仍待实现，当前使用 `/docs` 验证接口。
 
 后端默认使用 SQLite（`backend/newsroom.db`），可通过 `DATABASE_URL` 切换到 MySQL。详细说明见 [backend/README.md](backend/README.md)。

@@ -24,7 +24,7 @@ FastAPI + LangGraph 后端服务。当前进度：**第 4 周（任务编排与�
 - 临时联调页面 `/demo`：发起任务、进度轮询、人工审核、发布确认（正式前端仍按计划推进）
 - OpenAI 兼容 LLM JSON 客户端（超时 / 429 / 5xx 有限重试）与 Tavily 搜索工具
 - YAML + Jinja2 Prompt 模板与共享输出 / 安全 / 来源规则
-- 217 个单元、集成与工作流测试（B 模块接入前基线为 177 项）
+- 218 个单元、集成与工作流测试（B 模块接入前基线为 177 项）
 - 真实 DeepSeek + Tavily 全流程验证：规划 → 记者 → 编辑 → 核查 → 专项检查 → 主编 → 人工审核 → 交付材料
 
 未实现：正式前端、JWT 认证、SSE 进度事件、持久化 Checkpointer（按六周计划推进）。
@@ -71,17 +71,19 @@ backend/
 
 ## 本地运行
 
-```bash
+以下命令在 Newsroom 仓库根目录的 PowerShell 中执行；外层 `Codenewsrood` 目录需先 `cd Newsroom`。
+
+```powershell
 cd backend
-python -m venv .venv
-# Windows: .venv\Scripts\activate
-# macOS/Linux: source .venv/bin/activate
-pip install -r requirements-dev.txt
-cp .env.example .env
-uvicorn app.main:app --reload
+if (-not (Test-Path .venv\Scripts\python.exe)) { python -m venv .venv }
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-打开 http://127.0.0.1:8000/docs 查看接口文档。
+已完成安装且当前在 `backend` 时，只需执行最后一行启动。macOS/Linux 使用相应虚拟环境的 `.venv/bin/python` 执行同样的 Python 模块命令。
+
+打开 http://127.0.0.1:8000/ 会自动跳转到 http://127.0.0.1:8000/docs 接口操作页面，无需密钥即可访问。自动化测试使用模拟响应；在页面中启动真实 Agent 工作流则需要配置模型与搜索密钥。
 
 ## 工作流联调页面（临时）
 
