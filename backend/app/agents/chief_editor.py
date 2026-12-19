@@ -122,6 +122,17 @@ def apply_review_constraints(
     """Downgrade unsafe model decisions; targets and loop caps stay in code."""
     decision = payload.chief_decision
     notes: list[str] = []
+    source_issues = dedupe_strings(payload_input.editor_source_issues)
+    revision_reason = payload.revision_reason or ""
+    revision_requirements = payload.revision_requirements
+    if source_issues:
+        notes.append("编辑反馈资料不足：" + "；".join(source_issues))
+        if decision != ChiefDecision.HUMAN_REVIEW:
+            decision = ChiefDecision.REQUEST_RESEARCH
+            revision_reason = "编辑发现资料不足，需要记者补采"
+            revision_requirements = dedupe_strings(
+                source_issues + payload.revision_requirements
+            )
 
     if (
         decision == ChiefDecision.APPROVE
@@ -162,15 +173,15 @@ def apply_review_constraints(
     if decision == ChiefDecision.REQUEST_EDIT:
         revision = RevisionRequest(
             target=RevisionTarget.EDITOR,
-            reason=payload.revision_reason or "",
-            requirements=payload.revision_requirements,
+            reason=revision_reason,
+            requirements=revision_requirements,
             related_claims=payload.related_claims,
         )
     elif decision == ChiefDecision.REQUEST_RESEARCH:
         revision = RevisionRequest(
             target=RevisionTarget.REPORTER,
-            reason=payload.revision_reason or "",
-            requirements=payload.revision_requirements,
+            reason=revision_reason,
+            requirements=revision_requirements,
             related_claims=payload.related_claims,
         )
     return decision, comments, revision
@@ -256,6 +267,7 @@ class ChiefReviewAgent(BaseAgent[ChiefReviewInput, ChiefReviewOutput]):
                             for source in payload.sources
                         ]
                     ),
+                    "editor_source_issues_json": dump_json(payload.editor_source_issues),
                     "fact_check_json": dump_json(payload.fact_check_report),
                     "special_check_json": dump_json(payload.special_check_report),
                     "revision_round": payload.revision_round,

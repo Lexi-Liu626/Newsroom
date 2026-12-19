@@ -206,6 +206,7 @@ class ExecutionService:
                 raise ConflictError("必须提供编辑基准版本")
 
             state.edited_article = article
+            state.editor_source_issues = []
             state.article_id = state.article_id or generate_id("ART")
             state.article_version = current_version + 1
             state.article_revision = ArticleRevision(

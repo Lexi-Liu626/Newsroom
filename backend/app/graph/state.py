@@ -47,6 +47,7 @@ class NewsTaskState(StrictModel):
 
     edited_article: ArticleContent | None = None
     editing_report: EditingReport | None = None
+    editor_source_issues: list[str] = Field(default_factory=list)
     article_id: str | None = None
     article_version: int | None = Field(default=None, ge=1)
     article_revision: ArticleRevision | None = None

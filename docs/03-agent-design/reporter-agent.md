@@ -157,3 +157,13 @@ flowchart LR
 - 事实准确率：评测集中事实陈述正确率 ≥ 90%；
 - 计划回应度：`research_tasks` 完成率 ≥ 85%；
 - 修订有效性：退回意见解决率 ≥ 90%，且不引入新错误。
+
+## 10. B-01 当前实现与接入说明（2026-12-19）
+
+- 实际输入契约为 `ReporterInput`：`editorial_plan`、`requirements`、`revision_request`、`existing_sources`、`previous_draft`。上文的 `research_sources` 对应工作流状态，由节点映射到 `existing_sources`。
+- 通过构造参数 `search=` 注入 D 的 `SearchTool`，只依赖 `async search(query, max_results) -> list[SearchHit]`；复用现有 Tavily 实现，不重复开发检索工具。`SearchHit` 中已有的标题、URL、摘要、发布时间会保留。
+- 每轮最多 8 个去重查询，每个取 4 条，最多并发 3 个；每轮最多新增 12 个去重来源。已有来源及编号保持不变，累计超过 12 条后仍能补采，新增编号从已有最大值继续递增。
+- 仅接受 `target=reporter` 的补采要求，其他目标在调用模型和检索前拒绝。初次无任何来源仍返回 `SEARCH_EMPTY`；补采无新增来源时保留已有材料，不虚构来源。
+- 现有实现使用搜索摘要写作，尚未提供上文规划中的独立 Web Fetch / Source Extractor；设计中的质量百分比和推荐来源数量是待真实样例评测的目标，不是本次模拟测试测得的成绩。
+
+测试见 `backend/tests/test_agents_reporter.py` 和 `backend/tests/test_article_agents.py`。

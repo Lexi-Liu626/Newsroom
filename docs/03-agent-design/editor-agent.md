@@ -139,3 +139,14 @@ flowchart LR
 - 语言质量：人工盲评「可发布程度」≥ 4/5；
 - 标题契合度：标题与正文一致率 ≥ 95%；
 - 退回意见解决率 ≥ 90%。
+
+## 10. B-02 当前实现与接入说明（2026-12-19）
+
+- 实际输入使用 `EditorInput.draft`、`requirements`、`sources`、`revision_request`、`review_comments`、`fact_check_report`、`current_version`；分别对应上文的初稿、采编要求及来源，保留原接口兼容性。
+- 输出新增 `source_issues: list[str]`，正常编辑返回空列表。明确无来源、所有来源均无摘要或出现未知 `[SRC_编号]` 时直接反馈；其他资料缺口由模型根据实际来源内容说明。无法仅凭这些检查保证所有事实都有充分证据，仍需后续核查。
+- 资料不足时不采用模型改写的正文，原样保留输入标题、正文，编辑报告记录补采原因，并按现有 `current_version + 1` 契约保存。模型异常和结构错误仍走原有失败、重试逻辑。
+- C 节点将问题写入 `editor_source_issues`，传给主编；主编复用原 `REQUEST_RESEARCH` 路由协调记者，或者转人工处理，仍遵守原修改轮次上限。编辑不调用外部检索，也不直接启动其他 Agent。
+- 新记者稿和人工新稿清空旧编辑反馈；任务详情和人工中断信息可查询当前反馈，任务快照支持重启后读取。
+- 未传来源的旧服务调用以 `sources=None` 兼容；正式工作流始终传真实列表。上文的事实保护率、盲评成绩等仍需配置真实模型后测量。
+
+测试见 `backend/tests/test_agents_editor.py`、`backend/tests/test_article_agents.py`，接口和导出说明见 [article-management.md](../06-api/article-management.md)。

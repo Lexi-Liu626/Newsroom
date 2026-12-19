@@ -44,6 +44,7 @@ prompts:
       4. 退回时必须给出 revision_reason 和 1~5 条可执行的 revision_requirements。
       5. related_claims 只能引用核查报告中出现的断言原文。
       6. APPROVE 或 HUMAN_REVIEW 时不要给出退回要求。
+      7. 编辑反馈 source_issues 非空时，应要求记者补采或交人工处理，不得直接通过或仅退回文字编辑；仍须遵守修改轮次上限。
       输出 JSON：{"chief_decision": "APPROVE", "review_comments": "审核意见", "revision_reason": "退回原因", "revision_requirements": ["具体修改要求"], "related_claims": ["相关断言"]}
     user_template: |
       新闻选题：{{ topic }}
@@ -68,6 +69,9 @@ prompts:
 
       资料来源摘要：
       {{ sources_json }}
+
+      编辑反馈的资料问题：
+      {{ editor_source_issues_json | default('[]') }}
 
       事实核查报告：
       {{ fact_check_json }}

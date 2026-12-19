@@ -92,9 +92,41 @@ class ArticleService:
             ):
                 raise ConflictError("交付稿件内容与已保存版本不一致")
 
-            # Formatting adds only a title separator; the saved body is untouched.
+            # Resolve only the approved package's references, in its saved order.
+            if (
+                not package.source_ids
+                or len(set(package.source_ids)) != len(package.source_ids)
+            ):
+                raise ConflictError("交付包来源列表为空或重复，不能导出")
+            sources = {}
+            for source in state.research_sources:
+                if source.source_id in package.source_ids:
+                    if source.source_id in sources:
+                        raise ConflictError("交付来源编号不唯一，不能导出")
+                    sources[source.source_id] = source
+            if any(source_id not in sources for source_id in package.source_ids):
+                raise ConflictError("交付包绑定的来源缺失，不能导出")
+
+            references = []
+            for index, source_id in enumerate(package.source_ids, start=1):
+                source = sources[source_id]
+                lines = [
+                    f"{index}. [{source.source_id}] {source.title}",
+                    f"   URL: {source.url}",
+                ]
+                if source.publisher:
+                    lines.append(f"   发布机构: {source.publisher}")
+                if source.published_at:
+                    lines.append(f"   发布时间: {source.published_at.isoformat()}")
+                references.append("\n".join(lines))
+
+            # Append references without trimming or rewriting the saved title/body.
             title = f"# {snapshot.title}" if format == "md" else snapshot.title
-            text = f"{title}\n\n{snapshot.content}"
+            heading = "## 参考来源" if format == "md" else "参考来源"
+            text = (
+                f"{title}\n\n{snapshot.content}\n\n{heading}\n\n"
+                + "\n\n".join(references)
+            )
             safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", snapshot.article_id)[:64]
             return ArticleExport(
                 content=text.encode("utf-8"),

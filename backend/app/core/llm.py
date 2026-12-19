@@ -16,6 +16,48 @@ logger = logging.getLogger(__name__)
 
 _JSON_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
 _MAX_ATTEMPTS = 2
+_FINISH_REASONS = {
+    "stop",
+    "length",
+    "content_filter",
+    "tool_calls",
+    "function_call",
+    "insufficient_system_resource",
+}
+
+
+def _response_diagnostics(body: Any, *, attempt: int, max_tokens: int) -> dict[str, Any]:
+    """Allowlisted metadata only: never log request/response text or headers."""
+    root = body if isinstance(body, dict) else {}
+    choices = root.get("choices")
+    choice = choices[0] if isinstance(choices, list) and choices else {}
+    choice = choice if isinstance(choice, dict) else {}
+    message = choice.get("message")
+    message = message if isinstance(message, dict) else {}
+    reason = choice.get("finish_reason")
+    content = message.get("content")
+    reasoning = message.get("reasoning_content")
+    metadata: dict[str, Any] = {
+        "attempt": attempt,
+        "max_tokens": max_tokens if type(max_tokens) is int and max_tokens >= 0 else None,
+        "finish_reason": reason
+        if isinstance(reason, str) and reason in _FINISH_REASONS
+        else "unknown",
+        "content_chars": len(content) if isinstance(content, str) else None,
+        "reasoning_chars": len(reasoning) if isinstance(reasoning, str) else None,
+    }
+    usage = root.get("usage")
+    if isinstance(usage, dict):
+        for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            value = usage.get(name)
+            if type(value) is int and value >= 0:
+                metadata[name] = value
+        details = usage.get("completion_tokens_details")
+        if isinstance(details, dict):
+            value = details.get("reasoning_tokens")
+            if type(value) is int and value >= 0:
+                metadata["reasoning_tokens"] = value
+    return metadata
 
 
 class LLMError(RuntimeError):
@@ -136,16 +178,56 @@ class OpenAICompatibleClient:
                         continue
                     raise last_error
 
+                body: Any = None
                 try:
                     body = response.json()
-                    content = body["choices"][0]["message"]["content"]
+                    choice = body["choices"][0]
+                    message = choice["message"]
+                    content = message["content"]
                 except (ValueError, KeyError, IndexError, TypeError) as exc:
+                    logger.warning(
+                        "LLM response structure invalid: %s",
+                        json.dumps(
+                            _response_diagnostics(
+                                body, attempt=attempt + 1, max_tokens=max_tokens
+                            )
+                        ),
+                    )
                     raise LLMError(
                         "LLM_INVALID_RESPONSE", "LLM 响应结构不完整"
                     ) from exc
 
-                if not isinstance(content, str) or not content.strip():
-                    raise LLMError("LLM_INVALID_RESPONSE", "LLM 返回内容为空")
+                diagnostics = _response_diagnostics(
+                    body, attempt=attempt + 1, max_tokens=max_tokens
+                )
+                if content is None or (isinstance(content, str) and not content.strip()):
+                    logger.warning("LLM empty response: %s", json.dumps(diagnostics))
+                    # Refusals/filtered output must not be treated as transient emptiness.
+                    if (
+                        choice.get("finish_reason") == "content_filter"
+                        or message.get("refusal")
+                    ):
+                        raise LLMError(
+                            "LLM_INVALID_RESPONSE", "LLM 未提供正文（拒答或内容限制）"
+                        )
+                    last_error = LLMError(
+                        "LLM_INVALID_RESPONSE", "LLM 返回内容为空", retryable=True
+                    )
+                    if attempt + 1 < _MAX_ATTEMPTS:
+                        if not consume_retry(LLM_INTERFACE):
+                            raise LLMError(
+                                "INTERFACE_RETRY_EXCEEDED",
+                                f"LLM 接口失败重试已达上限：{last_error.message}",
+                            )
+                        continue
+                    raise last_error
+
+                if not isinstance(content, str):
+                    logger.warning(
+                        "LLM response content type invalid: %s", json.dumps(diagnostics)
+                    )
+                    raise LLMError("LLM_INVALID_RESPONSE", "LLM 返回内容格式无效")
+                logger.info("LLM response metadata: %s", json.dumps(diagnostics))
                 return parse_json_object(content)
 
         raise last_error or LLMError("LLM_REQUEST_FAILED", "LLM 请求失败")

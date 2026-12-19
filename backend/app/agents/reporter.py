@@ -13,14 +13,14 @@ from app.core.llm import LLMClient, OpenAICompatibleClient
 from app.prompts.loader import load_prompt
 from app.schemas.base import StrictModel
 from app.schemas.domain import ArticleContent, ResearchSource
-from app.schemas.enums import AgentName
+from app.schemas.enums import AgentName, RevisionTarget
 from app.tools.search import SearchHit, SearchTool, TavilySearchTool
 
 logger = logging.getLogger(__name__)
 
 SEARCH_RESULTS_PER_QUERY = 4
 MAX_QUERIES = 8
-MAX_SOURCES = 12
+MAX_SOURCES = 12  # Maximum new sources per reporting round.
 SEARCH_CONCURRENCY = 3
 
 
@@ -71,6 +71,15 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
 
     async def run(self, payload: ReporterInput) -> ReporterOutput:
         logger.info("reporter start task_id=%s", payload.task_id)
+        if (
+            payload.revision_request is not None
+            and payload.revision_request.target != RevisionTarget.REPORTER
+        ):
+            return failure(
+                ReporterOutput,
+                "INVALID_REVISION_TARGET",
+                "记者节点只能处理 target=reporter 的补采要求",
+            )
         try:
             sources = await self._collect_sources(payload)
             if not sources:
@@ -135,7 +144,7 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
             payload.existing_sources,
             hits,
             prefix="SRC",
-            limit=MAX_SOURCES,
+            limit=len(payload.existing_sources) + MAX_SOURCES,
         )
 
     async def _search_all(self, queries: list[str]) -> list[SearchHit]:

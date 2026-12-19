@@ -133,7 +133,11 @@ def test_export_preserves_exact_saved_text_without_changing_delivery(format):
         })
         assert response.status_code == 200, response.text
         title = f'# {saved["title"]}' if format == "md" else saved["title"]
-        assert response.content == f'{title}\n\n{saved["content"]}'.encode("utf-8")
+        heading = "## 参考来源" if format == "md" else "参考来源"
+        references = "1. [SRC_0001] 检索到的资料\n   URL: https://search.example.com/a"
+        assert response.content == (
+            f'{title}\n\n{saved["content"]}\n\n{heading}\n\n{references}'
+        ).encode("utf-8")
         assert response.headers["x-article-version"] == "3"
         assert response.headers["content-disposition"].endswith(f'_v3.{format}"')
         assert "charset=utf-8" in response.headers["content-type"]
