@@ -527,3 +527,22 @@ flowchart TD
 - 崩溃遗留的执行锁依赖 TTL 到期释放，未做启动时强制清理（多副本部署下不安全）；
 - 手动编辑的 HTTP 接口与版本历史存储由 B 负责，C 提供 `submit_manual_edit` 作为通知入口；
 - 尚无持久化 Checkpointer。
+
+## 18. B 稿件版本、人工编辑与导出（2026-12-19）
+
+**完成内容**
+
+- 在 `feature/b-article-version-export` 分支开发，建立 backend 虚拟环境；修改前全量测试 `177 passed`。
+- 新增 `article_versions` ORM 表，保存不可变的标题、正文、修改者类型、修改说明和时间，唯一约束为 `(article_id, version_number)`；与任务状态同事务保存。
+- 初稿分配 `article_id` 并保存 v1，编辑后为 v2；记者重写、Agent 编辑、人工编辑每次分别递增版本，退回记者再编辑的最终版本相应为 v4。
+- 新增当前稿件、版本摘要、指定版本三个 GET 接口，以及 `PUT /tasks/{id}/article`；请求校验 `base_version` 后由服务端分配下一版本，复用 C 的 `submit_manual_edit / stream_recheck` 重新核查。
+- 新增 `GET /tasks/{id}/article/export?format=txt|md`，按交付包绑定版本下载文件，核对报告与正文一致；仅待复核、已交付可用，不推进状态，不对外发布。
+- 人工审核、编辑、交付确认、终止和导出使用现有执行锁；失败或版本冲突时释放锁，阻止状态被并发覆盖。
+- 旧数据库启动时归档当前可用稿件；已丢失历史不能恢复，旧快照缺少的修改者标记为 unknown。
+
+**接入与验证**
+
+- C 节点只新增版本与修改元信息，存储层复用原有事务和任务表；Agent 写作、事实核查、主编决策及 D 的专项检查实现未修改。
+- 全量回归 `217 passed`，新增 40 项实例；覆盖 SQLite 重启、数据库回滚、并发编辑和导出一致性，依赖检查通过。
+- [接口与交接说明](../06-api/article-management.md)、[测试记录](../08-testing/reports/b-article-version-export.md)已补齐。
+- 正式前端、真实模型质量优化、MySQL 实测、DOCX/PDF 与持久化 Checkpointer 不在本轮范围。

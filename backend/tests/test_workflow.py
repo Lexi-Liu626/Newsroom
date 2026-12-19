@@ -227,7 +227,8 @@ def test_request_research_loop_reuses_sources_and_reruns_pipeline():
     state = result.state
     assert result.interrupt is None
     assert state.task_status == TaskStatus.PENDING_REVIEW
-    assert state.article_version == 3
+    # Both the reporter rewrite (v3) and its edited result (v4) are versions.
+    assert state.article_version == 4
     assert state.revision_round == 1
     assert [source.source_id for source in state.research_sources] == ["SRC_0001"]
     assert "修改要求" in llm.calls[8]["user"]

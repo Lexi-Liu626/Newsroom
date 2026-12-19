@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.db.base import Base
-from app.models import ExecutionEventRecord, TaskRecord  # noqa: F401
+from app.models import ArticleVersionRecord, ExecutionEventRecord, TaskRecord  # noqa: F401
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
@@ -25,6 +25,9 @@ async def init_db(
     async with _engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     _session_factory = async_sessionmaker(_engine, expire_on_commit=False)
+    from app.db.task_store import SqlTaskStore
+
+    await SqlTaskStore(_session_factory).backfill_article_versions()
     return _session_factory
 
 

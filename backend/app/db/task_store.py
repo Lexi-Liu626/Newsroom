@@ -3,13 +3,22 @@ from __future__ import annotations
 from datetime import timedelta
 
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.errors import ConflictError
 from app.core.utils import utc_now
 from app.graph.state import NewsTaskState
+from app.models.article_version import ArticleVersionRecord
 from app.models.execution_event import ExecutionEventRecord
 from app.models.task import TaskRecord
+from app.schemas.article import ArticleVersion
 from app.schemas.domain import ExecutionLogEntry
+from app.services.article_history import (
+    ensure_same_article,
+    ensure_version_progress,
+    snapshot_article,
+)
 
 
 class SqlTaskStore:
@@ -22,6 +31,7 @@ class SqlTaskStore:
         async with self._session_factory() as session:
             async with session.begin():
                 session.add(TaskRecord.from_state(task))
+                await self._sync_article_version(session, task)
                 await self._sync_events(session, task)
 
     async def get(self, task_id: str) -> NewsTaskState | None:
@@ -30,13 +40,67 @@ class SqlTaskStore:
             return record.to_state() if record is not None else None
 
     async def update(self, task: NewsTaskState) -> None:
+        try:
+            async with self._session_factory() as session:
+                async with session.begin():
+                    record = await session.get(TaskRecord, task.task_id)
+                    if record is None:
+                        raise KeyError(task.task_id)
+                    previous = record.to_state()
+                    ensure_version_progress(previous, task)
+                    # Archive a legacy current snapshot before replacing it.
+                    await self._sync_article_version(session, previous)
+                    await self._sync_article_version(session, task)
+                    record.apply_state(task)
+                    await self._sync_events(session, task)
+        except IntegrityError as exc:
+            raise ConflictError("稿件版本保存冲突，请刷新后重试") from exc
+
+    async def list_article_versions(self, task_id: str) -> list[ArticleVersion]:
+        async with self._session_factory() as session:
+            records = await session.scalars(
+                select(ArticleVersionRecord)
+                .where(ArticleVersionRecord.task_id == task_id)
+                .order_by(ArticleVersionRecord.version_number)
+            )
+            return [record.to_version() for record in records]
+
+    async def get_article_version(
+        self, task_id: str, version: int
+    ) -> ArticleVersion | None:
+        async with self._session_factory() as session:
+            record = await session.scalar(
+                select(ArticleVersionRecord).where(
+                    ArticleVersionRecord.task_id == task_id,
+                    ArticleVersionRecord.version_number == version,
+                )
+            )
+            return record.to_version() if record else None
+
+    async def backfill_article_versions(self) -> None:
+        """Preserve only the current text available in pre-versioning databases."""
         async with self._session_factory() as session:
             async with session.begin():
-                record = await session.get(TaskRecord, task.task_id)
-                if record is None:
-                    raise KeyError(task.task_id)
-                record.apply_state(task)
-                await self._sync_events(session, task)
+                records = (await session.scalars(select(TaskRecord))).all()
+                for record in records:
+                    await self._sync_article_version(session, record.to_state())
+
+    async def _sync_article_version(
+        self, session: AsyncSession, task: NewsTaskState
+    ) -> None:
+        snapshot = snapshot_article(task)
+        if snapshot is None:
+            return
+        existing = await session.scalar(
+            select(ArticleVersionRecord).where(
+                ArticleVersionRecord.article_id == snapshot.article_id,
+                ArticleVersionRecord.version_number == snapshot.version_number,
+            )
+        )
+        if existing is not None:
+            ensure_same_article(existing.to_version(), snapshot)
+        else:
+            session.add(ArticleVersionRecord.from_version(snapshot))
 
     async def list_all(self) -> list[NewsTaskState]:
         async with self._session_factory() as session:
