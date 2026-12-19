@@ -17,14 +17,11 @@ FastAPI + LangGraph 后端服务。当前进度：**第 4 周（任务编排与�
 - LangGraph 工作流：条件路由、退回循环、人工审核中断、执行日志与内存检查点
 - 执行服务：后台任务推进、暂停 / 恢复、人工批准 / 退回 / 终止、交付确认、执行事件查询
 - 版本与恢复：人工编辑新版本从事实核查重跑并重新绑定报告；启动时清理遗留 `RUNNING` 任务；执行锁防重复启动
-- 稿件历史：记者初稿、编辑稿和人工编辑均保存不可覆盖的版本，版本记录与任务状态在同一事务落库
-- 人工编辑接口：提交 `base_version`、标题、正文、修改说明；服务端连续分配版本号并重新核查，旧页面编辑返回 409
-- 审核稿导出：按交付包绑定版本下载 UTF-8 TXT / Markdown 文件，待复核与已交付均可下载，不改变任务状态
 - 接口失败重试按接口独立计数（`interface_retry_counts`），与稿件修改轮次分别设限
 - 临时联调页面 `/demo`：发起任务、进度轮询、人工审核、发布确认（正式前端仍按计划推进）
 - OpenAI 兼容 LLM JSON 客户端（超时 / 429 / 5xx 有限重试）与 Tavily 搜索工具
 - YAML + Jinja2 Prompt 模板与共享输出 / 安全 / 来源规则
-- 218 个单元、集成与工作流测试（B 模块接入前基线为 177 项）
+- 177 个单元、集成与工作流测试
 - 真实 DeepSeek + Tavily 全流程验证：规划 → 记者 → 编辑 → 核查 → 专项检查 → 主编 → 人工审核 → 交付材料
 
 未实现：正式前端、JWT 认证、SSE 进度事件、持久化 Checkpointer（按六周计划推进）。
@@ -71,19 +68,17 @@ backend/
 
 ## 本地运行
 
-以下命令在 Newsroom 仓库根目录的 PowerShell 中执行；外层 `Codenewsrood` 目录需先 `cd Newsroom`。
-
-```powershell
+```bash
 cd backend
-if (-not (Test-Path .venv\Scripts\python.exe)) { python -m venv .venv }
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+cp .env.example .env
+uvicorn app.main:app --reload
 ```
 
-已完成安装且当前在 `backend` 时，只需执行最后一行启动。macOS/Linux 使用相应虚拟环境的 `.venv/bin/python` 执行同样的 Python 模块命令。
-
-打开 http://127.0.0.1:8000/ 会自动跳转到 http://127.0.0.1:8000/docs 接口操作页面，无需密钥即可访问。自动化测试使用模拟响应；在页面中启动真实 Agent 工作流则需要配置模型与搜索密钥。
+打开 http://127.0.0.1:8000/docs 查看接口文档。
 
 ## 工作流联调页面（临时）
 
@@ -206,8 +201,6 @@ cd backend
 python -m pytest -q
 ```
 
-自动化测试使用模拟模型与搜索，不需要 API 密钥。`tests/conftest.py` 将临时数据库与缓存放在 `backend/.pytest_runtime/user-实际系统登录名/` 中，并已加入 Git 忽略规则。普通终端与自动运行环境分别使用自己的目录，避免 Windows 临时目录或缓存权限导致 `PermissionError: [WinError 5]`。目录内的 `tmp/` 由 pytest 管理，每次运行会清理，请只用于测试临时文件；显式传入 `--basetemp` 仍优先使用指定路径。
-
 ## 已实现接口
 
 | 方法 | 路径 | 说明 |
@@ -224,17 +217,8 @@ python -m pytest -q
 | `GET` | `/api/news/tasks/{task_id}/delivery` | 交付材料包 |
 | `POST` | `/api/news/tasks/{task_id}/delivery/confirm` | 确认交付 |
 | `GET` | `/api/news/tasks/{task_id}/events` | 执行事件 |
-| `GET` | `/api/news/tasks/{task_id}/article` | 当前稿件完整版本 |
-| `GET` | `/api/news/tasks/{task_id}/article/versions` | 版本摘要列表 |
-| `GET` | `/api/news/tasks/{task_id}/article/versions/{version}` | 指定版本完整内容 |
-| `PUT` | `/api/news/tasks/{task_id}/article` | 人工编辑并重新核查（202） |
-| `GET` | `/api/news/tasks/{task_id}/article/export?format=txt` | 审核稿下载，支持 `txt` / `md` |
 
 任务与执行事件通过 SQLAlchemy 落库，默认 SQLite（`backend/newsroom.db`），可用 `DATABASE_URL` 切换 MySQL。
-
-稿件版本保存于 `article_versions` 表。新数据库启动时自动建表；旧数据库只补存当前可用版本，不能恢复已经被旧快照覆盖的历史。详细调用示例见 [稿件管理说明](../docs/06-api/article-management.md)。
-
-本次验证环境的依赖快照为 `requirements-lock.txt`。需要复现时可在虚拟环境执行 `python -m pip install -r requirements-lock.txt`，验证结果见 [测试记录](../docs/08-testing/reports/b-article-version-export.md)。
 
 ## 设计文档
 

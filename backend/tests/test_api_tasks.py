@@ -37,17 +37,6 @@ def test_health(client):
     assert body["request_id"] == response.headers["X-Request-ID"]
 
 
-def test_root_opens_api_docs(client):
-    redirect = client.get("/", follow_redirects=False)
-    assert redirect.status_code == 307
-    assert redirect.headers["location"] == "/docs"
-
-    page = client.get("/")
-    assert page.status_code == 200
-    assert page.url.path == "/docs"
-    assert "SwaggerUIBundle" in page.text
-
-
 def test_create_and_get_task(client):
     created = create_task(client)
 

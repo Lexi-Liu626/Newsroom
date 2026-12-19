@@ -4,8 +4,6 @@
 
 > 当前阶段：**第 4 周后端部分已完成**。任务与执行事件落库，正式任务接口支持后台执行、暂停 / 恢复、人工审核与交付确认；人工编辑新版本会重新核查，接口失败重试与修改轮次分开设限。下一步是前端联调与导出交付。
 
-> B 模块增量：已实现稿件历史版本、人工编辑 HTTP 接口、审核稿 TXT/Markdown 导出。使用方式与接入边界见 [稿件管理说明](docs/06-api/article-management.md)，验证结果见 [B 模块测试记录](docs/08-testing/reports/b-article-version-export.md)。
-
 ## 项目基线
 
 | 项 | 内容 |
@@ -106,26 +104,21 @@ Newsroom/
 
 ## 快速开始
 
-先在包含本 README 的 **Newsroom 仓库根目录**打开 PowerShell。如果终端位于外层 `Codenewsrood`，先执行 `cd Newsroom`。首次准备环境时执行：
-
-```powershell
+```bash
+# backend
 cd backend
-if (-not (Test-Path .venv\Scripts\python.exe)) { python -m venv .venv }
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+pip install -r requirements-dev.txt
+cp .env.example .env
+uvicorn app.main:app --reload
+
+# 运行后端测试
+python -m pytest -q
+
+# 联调页（启动后端后）
+# http://127.0.0.1:8000/demo
+
+# frontend（待实现）
+cd frontend && npm install && npm run dev
 ```
-
-如果环境已经安装、终端已经位于 `backend`，直接执行上面的最后一行即可启动。
-
-启动后打开 **http://127.0.0.1:8000/**，会自动跳转到 `/docs` 接口操作页面。健康检查地址为 http://127.0.0.1:8000/api/news/health；临时联调页面为 http://127.0.0.1:8000/demo。
-
-前期自动化测试使用模拟模型和搜索，**不需要 API 密钥**。在 `backend` 目录执行：
-
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-```
-
-真实运行 Agent 工作流时才需要填写 `.env` 中的模型与搜索密钥。正式 Vue 前端仍待实现，当前使用 `/docs` 验证接口。
 
 后端默认使用 SQLite（`backend/newsroom.db`），可通过 `DATABASE_URL` 切换到 MySQL。详细说明见 [backend/README.md](backend/README.md)。
