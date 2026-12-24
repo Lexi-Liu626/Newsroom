@@ -14,7 +14,7 @@ from app.prompts.loader import load_prompt
 from app.schemas.base import StrictModel
 from app.schemas.domain import ArticleContent, ResearchSource
 from app.schemas.enums import AgentName
-from app.tools.retrieval import RetrievalTool, RetrievalItem
+from app.tools.retrieval import RetrievalTool
 from app.tools.search import SearchHit, SearchTool, TavilySearchTool
 
 logger = logging.getLogger(__name__)
