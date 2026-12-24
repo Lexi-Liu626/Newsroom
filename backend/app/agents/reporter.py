@@ -147,11 +147,13 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
                 if item.kind == "web"
             ]
             internal_items = [item for item in items if item.kind == "internal"]
+            # 为两类来源预留配额，避免先合并网页来源时占满全部名额。
+            web_limit = max(len(payload.existing_sources), MAX_SOURCES // 2)
             sources = merge_sources(
                 payload.existing_sources,
                 web_hits,
                 prefix="SRC",
-                limit=MAX_SOURCES,
+                limit=web_limit,
             )
             return merge_internal_sources(
                 sources,
@@ -200,6 +202,7 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
                 "source_id": source.source_id,
                 "title": source.title,
                 "url": source.url,
+                "document_id": source.document_id,
                 "summary": source.summary,
                 "published_at": source.published_at.isoformat()
                 if source.published_at
