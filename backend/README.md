@@ -12,6 +12,10 @@ FastAPI + LangGraph 后端服务。当前进度：**第 4 周（任务编排与�
 - Reporter：检索词生成 → 搜索 → 来源去重编号 → 撰写初稿，支持退回补充资料
 - Editor：结构化编辑，版本号由代码递增，不采信模型返回的版本
 - Fact Checker：断言抽取 → 逐条检索 → 依据证据判定，证据由代码绑定、总体结果由代码计算
+- 资料库（D-01）：PDF / DOCX / TXT 上传、解析、切分、索引、列表、删除；解析失败保留 `FAILED` 状态与原因
+- 共享检索（D-02）：网络检索与内部资料检索统一为 `RetrievalItem`，内部资料以 `file:<document_id>#<chunk_id>` 标识，核查可同时引用两类证据
+- 专项检查（D-05）：敏感信息、绝对化用语、未证实转述、内部流程用语、要素与格式规则，结论由代码按严重级别推导（`BLOCKED` / `WARNING` / `PASSED`）
+- 报告落库（D-04 / D-06）：核查报告与专项检查报告按任务 + 稿件版本持久化，提供按版本过滤的查询接口
 - Chief Editor：规划节点输出采编计划；审核节点输出四种决策，`APPROVE` 仅在核查通过时保留
 - 预发布准备：校验事实核查与专项检查前置条件，生成绑定版本的交付材料包；用户确认后置为已交付，不调用外部发布通道
 - LangGraph 工作流：条件路由、退回循环、人工审核中断、执行日志与内存检查点
@@ -21,7 +25,7 @@ FastAPI + LangGraph 后端服务。当前进度：**第 4 周（任务编排与�
 - 临时联调页面 `/demo`：发起任务、进度轮询、人工审核、发布确认（正式前端仍按计划推进）
 - OpenAI 兼容 LLM JSON 客户端（超时 / 429 / 5xx 有限重试）与 Tavily 搜索工具
 - YAML + Jinja2 Prompt 模板与共享输出 / 安全 / 来源规则
-- 177 个单元、集成与工作流测试
+- 211 个单元、集成与工作流测试
 - 真实 DeepSeek + Tavily 全流程验证：规划 → 记者 → 编辑 → 核查 → 专项检查 → 主编 → 人工审核 → 交付材料
 
 未实现：正式前端、JWT 认证、SSE 进度事件、持久化 Checkpointer（按六周计划推进）。
@@ -46,19 +50,21 @@ backend/
 │   │   ├── sources.py       # 来源归一化、去重与编号
 │   │   ├── reporter.py      # 记者 Agent
 │   │   ├── editor.py        # 编辑 Agent
-│   │   ├── fact_checker.py  # 事实核查 Agent
+│   │   ├── fact_checker.py  # 事实核查 Agent（网络 + 内部资料证据）
+│   │   ├── special_check.py # 专项检查 Agent（规则驱动，结果由代码判定）
 │   │   ├── chief_editor.py  # 主编规划 / 审核 Agent
 │   │   └── publisher.py     # 发布 Agent
 │   ├── prompts/
 │   │   ├── loader.py        # YAML + Jinja2 加载器
 │   │   ├── agents/          # 五个 Agent 的 Prompt
+│   │   ├── rules/           # 专项检查规则（敏感信息、表述、要素、格式）
 │   │   └── shared/          # 输出、安全、来源规则
-│   ├── services/            # 任务服务、内存存储、模拟发布通道、联调运行器
+│   ├── services/            # 任务服务、内存存储、模拟发布通道、资料库、报告存储、联调运行器
 │   ├── api/                 # 路由、依赖、统一响应
 │   ├── web/                 # 临时联调页面
-│   ├── models/              # SQLAlchemy ORM（任务、执行事件）
+│   ├── models/              # SQLAlchemy ORM（任务、执行事件、资料、报告）
 │   ├── db/                  # 数据库会话与存储实现
-│   └── tools/               # Tavily 搜索工具
+│   └── tools/               # 网络搜索工具与统一检索入口
 ├── tests/
 ├── requirements.txt
 ├── requirements-dev.txt
@@ -214,9 +220,16 @@ python -m pytest -q
 | `POST` | `/api/news/tasks/{task_id}/pause` | 暂停任务 |
 | `POST` | `/api/news/tasks/{task_id}/resume` | 从检查点恢复（202） |
 | `POST` | `/api/news/tasks/{task_id}/human-review` | 人工批准 / 退回 / 终止（202） |
-| `GET` | `/api/news/tasks/{task_id}/delivery` | 交付材料包 |
+| `GET` | `/api/news/tasks/{task_id}/delivery` | 交付材料包（含标题、正文、来源、两份报告摘要） |
+| `GET` | `/api/news/tasks/{task_id}/delivery/export` | 导出待发布稿件 Markdown（导出≠对外发布） |
 | `POST` | `/api/news/tasks/{task_id}/delivery/confirm` | 确认交付 |
 | `GET` | `/api/news/tasks/{task_id}/events` | 执行事件 |
+| `GET` | `/api/news/tasks/{task_id}/reports/fact-check` | 核查报告（可按 `version` 过滤） |
+| `GET` | `/api/news/tasks/{task_id}/reports/special-check` | 专项检查报告（可按 `version` 过滤） |
+| `POST` | `/api/news/knowledge/documents` | 上传资料（PDF / DOCX / TXT，≤10MB） |
+| `GET` | `/api/news/knowledge/documents` | 资料列表与处理状态 |
+| `DELETE` | `/api/news/knowledge/documents/{document_id}` | 删除资料及其索引 |
+| `GET` | `/api/news/knowledge/search` | 内部资料检索（`q`、`top_k`） |
 
 任务与执行事件通过 SQLAlchemy 落库，默认 SQLite（`backend/newsroom.db`），可用 `DATABASE_URL` 切换 MySQL。
 

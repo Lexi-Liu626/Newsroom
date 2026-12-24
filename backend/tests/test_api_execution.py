@@ -134,6 +134,32 @@ def test_execute_returns_accepted_then_finishes_in_background():
         assert data["delivery"]["article_version"] == 2
 
 
+def test_export_returns_markdown_when_materials_ready():
+    with make_client() as client:
+        task_id = create_task(client)
+        assert client.post(f"{API}/{task_id}/execute").status_code == 202
+        wait_for_status(client, task_id, "PENDING_REVIEW")
+
+        response = client.get(f"{API}/{task_id}/delivery/export")
+
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("text/markdown")
+        assert "attachment" in response.headers["content-disposition"]
+        body = response.text
+        assert "# 人工智能进入高校课堂" in body
+        assert "## 来源清单" in body
+        assert "## 核查与检查结论" in body
+
+
+def test_export_before_materials_ready_conflicts():
+    with make_client() as client:
+        task_id = create_task(client)
+
+        response = client.get(f"{API}/{task_id}/delivery/export")
+
+        assert response.status_code == 409
+
+
 def test_execute_twice_returns_conflict():
     with make_client() as client:
         task_id = create_task(client)

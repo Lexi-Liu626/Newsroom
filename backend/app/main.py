@@ -15,11 +15,15 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.session import dispose_db, init_db
 from app.db.task_store import SqlTaskStore
+from app.graph.nodes import create_default_agents
 from app.graph.workflow import NewsroomWorkflow
 from app.services.demo_service import DemoService
 from app.services.execution_service import ExecutionService
+from app.services.knowledge_service import KnowledgeService
+from app.services.report_service import SqlReportStore
 from app.services.task_service import TaskService
 from app.services.task_store import TaskStore
+from app.tools.retrieval import InternalRetrievalTool
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +68,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        report_store = None
         if task_store is not None:
             application.state.task_service = TaskService(task_store)
         else:
@@ -71,12 +76,30 @@ def create_app(
                 resolved_settings.database_url,
                 echo=resolved_settings.database_echo,
             )
+            application.state.knowledge_service = KnowledgeService(
+                session_factory, Path("./data/knowledge")
+            )
+            report_store = SqlReportStore(session_factory)
             application.state.task_service = TaskService(
                 SqlTaskStore(session_factory)
             )
+        application.state.report_store = report_store
+
+        resolved_workflow = workflow
+        if resolved_workflow is None:
+            internal_tool = (
+                InternalRetrievalTool(application.state.knowledge_service)
+                if getattr(application.state, "knowledge_service", None) is not None
+                else None
+            )
+            resolved_workflow = NewsroomWorkflow(
+                agents=create_default_agents(internal=internal_tool)
+            )
+
         application.state.execution_service = ExecutionService(
             application.state.task_service,
-            workflow=workflow,
+            workflow=resolved_workflow,
+            reports=report_store,
         )
         recovered = await application.state.execution_service.recover_stale_tasks()
         if recovered:

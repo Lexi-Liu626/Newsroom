@@ -1,0 +1,78 @@
+version: "v1"
+
+# 稿件要素要求：不满足时给出警告，不直接阻断。
+elements:
+  title_max_chars: 40
+  content_min_chars: 200
+  require_source_mention: true
+  require_sources: true
+
+format:
+  max_paragraph_chars: 500
+
+# 稿件中出现即说明仍是内部处理状态，不应对外交付。
+internal_terms:
+  - 待发布
+  - 草稿
+  - 测试稿件
+  - 内部试用
+  - 记者Agent
+  - 事实核查Agent
+  - 主编Agent
+  - 本稿
+
+# 敏感信息：命中即为阻断项。
+sensitive_patterns:
+  - name: 手机号
+    pattern: '(?<!\d)1[3-9]\d{9}(?!\d)'
+    description: 正文包含疑似手机号
+    suggestion: 删除号码或做脱敏处理，例如改为 138****0000
+  - name: 身份证号
+    pattern: '(?<!\d)\d{17}[0-9Xx](?!\d)'
+    description: 正文包含疑似身份证号
+    suggestion: 删除证件号码或做脱敏处理，仅保留必要的后四位
+  - name: 银行卡号
+    pattern: '(?<!\d)\d{16,19}(?!\d)'
+    description: 正文包含疑似银行卡号
+    suggestion: 删除完整卡号，必要时改为掩码形式
+  - name: 电子邮箱
+    pattern: '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}'
+    description: 正文包含具体电子邮箱
+    suggestion: 删除个人邮箱，或改为单位对外公开的联系方式
+
+# 表述规范：命中记为警告。
+phrase_rules:
+  - category: 绝对化用语
+    severity: WARNING
+    description: 使用绝对化表述，缺少可核查依据
+    suggestion: 改为有依据的限定表述，例如"较为""在很大程度上"
+    phrases:
+      - 最佳
+      - 最好
+      - 最强
+      - 最大
+      - 最高
+      - 最低
+      - 最快
+      - 唯一
+      - 独家
+      - 首选
+      - 顶级
+      - 国家级
+      - 世界级
+      - 全国第一
+      - 行业第一
+      - 史上最
+      - 绝对领先
+  - category: 未证实的转述
+    severity: WARNING
+    description: 使用没有明确来源的转述表述
+    suggestion: 补充具体来源，或删除该表述
+    phrases:
+      - 据悉
+      - 网传
+      - 有消息称
+      - 据了解
+      - 据不完全统计
+      - 业内人士称
+      - 知情人士

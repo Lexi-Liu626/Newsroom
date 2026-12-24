@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.db.base import Base
-from app.models import ExecutionEventRecord, TaskRecord  # noqa: F401
+
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
@@ -17,6 +17,9 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 async def init_db(
     database_url: str, *, echo: bool = False
 ) -> async_sessionmaker[AsyncSession]:
+    # 在这里导入模型，避免 app.models -> app.db.base -> app.db.session -> app.models 的循环导入。
+    import app.models  # noqa: F401
+
     global _engine, _session_factory
     if _engine is not None:
         await _engine.dispose()

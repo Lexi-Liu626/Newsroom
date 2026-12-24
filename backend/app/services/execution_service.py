@@ -9,13 +9,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.config import get_settings
-from app.core.errors import BusyError, ConflictError
+from app.core.errors import BusyError, ConflictError, ReportStoreNotConfigured
 from app.core.utils import generate_id
 from app.graph.state import NewsTaskState
 from app.graph.workflow import NewsroomWorkflow, state_from_values
 from app.schemas.domain import ArticleContent, DeliveryPackage, ErrorInfo, ExecutionLogEntry
 from app.schemas.enums import HumanDecision, TaskStatus, WorkflowStage
 from app.services.task_service import TaskService
+from app.services.report_service import ReportStore
 
 logger = logging.getLogger(__name__)
 
@@ -37,9 +38,11 @@ class ExecutionService:
         *,
         workflow: NewsroomWorkflow | None = None,
         lock_ttl_seconds: int | None = None,
+        reports: ReportStore | None = None,
     ) -> None:
         self._tasks = tasks
         self._workflow = workflow
+        self._reports = reports
         self._lock_ttl = (
             get_settings().execution_lock_ttl_seconds
             if lock_ttl_seconds is None
@@ -283,6 +286,7 @@ class ExecutionService:
                 if current != fingerprint:
                     latest.touch()
                     await self._tasks.save_state(latest)
+                    await self._persist_reports(latest)
                     fingerprint = current
                 job.latest_state = latest
                 if "__interrupt__" in chunk:
@@ -291,6 +295,7 @@ class ExecutionService:
                     latest.paused = True
                     latest.touch()
                     await self._tasks.save_state(latest)
+                    await self._persist_reports(latest)
                     break
         except Exception as exc:
             logger.exception("workflow execution crashed task_id=%s", job.task_id)
@@ -314,9 +319,46 @@ class ExecutionService:
                 latest.paused = False
                 latest.touch()
                 await self._tasks.save_state(latest)
+            await self._persist_reports(latest)
             if self._jobs.get(job.task_id) is job:
                 self._jobs.pop(job.task_id, None)
             await self._tasks.release_lock(job.task_id, token)
+
+    async def _persist_reports(self, state: NewsTaskState) -> None:
+        """把本次运行产生的核查 / 专项检查报告落库；失败不影响主流程。"""
+
+        if self._reports is None:
+            return
+        try:
+            if state.fact_check_report is not None:
+                await self._reports.save_fact_check(
+                    state.task_id, state.fact_check_report
+                )
+            if state.special_check_report is not None:
+                await self._reports.save_special_check(
+                    state.task_id, state.special_check_report
+                )
+        except Exception:
+            logger.exception(
+                "failed to persist reports task_id=%s", state.task_id
+            )
+
+    async def list_fact_check_reports(
+        self, task_id: str, *, version: int | None = None
+    ):
+        if self._reports is None:
+            raise ReportStoreNotConfigured()
+        # 任务必须存在，避免查询到脏数据。
+        await self._tasks.get_task(task_id)
+        return await self._reports.list_fact_check(task_id, version=version)
+
+    async def list_special_check_reports(
+        self, task_id: str, *, version: int | None = None
+    ):
+        if self._reports is None:
+            raise ReportStoreNotConfigured()
+        await self._tasks.get_task(task_id)
+        return await self._reports.list_special_check(task_id, version=version)
 
     @staticmethod
     def _fingerprint(state: NewsTaskState) -> tuple[Any, ...]:

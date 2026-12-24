@@ -116,6 +116,24 @@ async def wait_for_status(tasks: TaskService, task_id: str, *statuses, timeout=5
     raise AssertionError(f"task {task_id} did not reach {statuses}")
 
 
+async def wait_until_idle(
+    service: ExecutionService, task_id: str, timeout: float = 5.0
+) -> None:
+    """等待后台任务收尾。
+
+    状态的最后一次写入与执行锁释放不是同一次写，看到终态时锁可能还被持有，
+    所以断言「重复启动」之前必须先等锁释放。
+    """
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if not service.is_running(task_id):
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"task {task_id} 执行锁未释放")
+
+
 async def wait_until_paused(service: ExecutionService, tasks: TaskService, task_id: str):
     loop = asyncio.get_running_loop()
     deadline = loop.time() + 5.0
@@ -163,6 +181,7 @@ def test_execute_rejects_second_start_after_completion():
         created = await create_task(tasks)
         await service.execute(created.task_id)
         await wait_for_status(tasks, created.task_id, TaskStatus.PENDING_REVIEW)
+        await wait_until_idle(service, created.task_id)
         with pytest.raises(ConflictError, match="不允许执行"):
             await service.execute(created.task_id)
 
@@ -541,6 +560,7 @@ def test_manual_edit_rebuilds_checkpoint_after_restart():
         created = await create_task(tasks)
         await service.execute(created.task_id)
         await wait_for_status(tasks, created.task_id, TaskStatus.PENDING_REVIEW)
+        await wait_until_idle(service, created.task_id)
 
         # A fresh workflow has an empty MemorySaver, like a restarted process.
         restarted = ExecutionService(
