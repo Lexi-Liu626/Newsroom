@@ -8,12 +8,13 @@ from pydantic import Field, field_validator
 from app.agents.base import BaseAgent
 from app.agents.contracts import ReporterInput, ReporterOutput
 from app.agents.runtime import complete_validated, dump_json, failure, failure_for
-from app.agents.sources import dedupe_strings, merge_sources
+from app.agents.sources import dedupe_strings, merge_internal_sources, merge_sources
 from app.core.llm import LLMClient, OpenAICompatibleClient
 from app.prompts.loader import load_prompt
 from app.schemas.base import StrictModel
 from app.schemas.domain import ArticleContent, ResearchSource
 from app.schemas.enums import AgentName
+from app.tools.retrieval import RetrievalTool
 from app.tools.search import SearchHit, SearchTool, TavilySearchTool
 
 logger = logging.getLogger(__name__)
@@ -65,9 +66,11 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
         *,
         llm: LLMClient | None = None,
         search: SearchTool | None = None,
+        retrieval: RetrievalTool | None = None,
     ) -> None:
         self._llm = llm or OpenAICompatibleClient()
         self._search = search or TavilySearchTool()
+        self._retrieval = retrieval
 
     async def run(self, payload: ReporterInput) -> ReporterOutput:
         logger.info("reporter start task_id=%s", payload.task_id)
@@ -130,6 +133,35 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
             validate=lambda data: QueryPayload.model_validate(data),
         )
 
+        if self._retrieval is not None:
+            batches = await self._retrieve_all(queries.queries)
+            items = [item for batch in batches for item in batch.items]
+            web_hits = [
+                SearchHit(
+                    title=item.title,
+                    url=item.locator,
+                    summary=item.snippet,
+                    published_at=item.published_at,
+                )
+                for item in items
+                if item.kind == "web"
+            ]
+            internal_items = [item for item in items if item.kind == "internal"]
+            # 为两类来源预留配额，避免先合并网页来源时占满全部名额。
+            web_limit = max(len(payload.existing_sources), MAX_SOURCES // 2)
+            sources = merge_sources(
+                payload.existing_sources,
+                web_hits,
+                prefix="SRC",
+                limit=web_limit,
+            )
+            return merge_internal_sources(
+                sources,
+                internal_items,
+                prefix="DOC",
+                limit=MAX_SOURCES,
+            )
+
         hits = await self._search_all(queries.queries)
         return merge_sources(
             payload.existing_sources,
@@ -137,6 +169,17 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
             prefix="SRC",
             limit=MAX_SOURCES,
         )
+
+    async def _retrieve_all(self, queries: list[str]):
+        semaphore = asyncio.Semaphore(SEARCH_CONCURRENCY)
+
+        async def retrieve_one(query: str):
+            async with semaphore:
+                return await self._retrieval.retrieve(
+                    query, max_results=SEARCH_RESULTS_PER_QUERY
+                )
+
+        return await asyncio.gather(*(retrieve_one(item) for item in queries))
 
     async def _search_all(self, queries: list[str]) -> list[SearchHit]:
         semaphore = asyncio.Semaphore(SEARCH_CONCURRENCY)
@@ -159,6 +202,7 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
                 "source_id": source.source_id,
                 "title": source.title,
                 "url": source.url,
+                "document_id": source.document_id,
                 "summary": source.summary,
                 "published_at": source.published_at.isoformat()
                 if source.published_at
