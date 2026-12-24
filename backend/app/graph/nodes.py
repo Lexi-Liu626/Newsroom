@@ -88,7 +88,7 @@ def create_default_agents(
         fact_checker=FactCheckerAgent(
             llm=client,
             search=search_tool,
-            internal=retrieval_tool or internal,
+            internal=internal,
         ),
         special_checker=SpecialCheckAgent(),
         review=ChiefReviewAgent(llm=client),
