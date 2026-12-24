@@ -132,3 +132,20 @@ def test_internal_source_passes_validation_without_url():
     )
     assert source.url is None
     assert source.locator == "file:doc-1"
+
+def test_hybrid_keeps_web_results_when_internal_results_are_abundant():
+    rows = [
+        _row(document_id=f"doc-{index}", chunk_id=f"chunk-{index}")
+        for index in range(1, 6)
+    ]
+    hybrid = HybridRetrievalTool(
+        internal=InternalRetrievalTool(FakeKnowledge(rows=rows)),
+        web=WebRetrievalTool(FakeSearch(default=[make_hit()])),
+    )
+
+    batch = asyncio.run(hybrid.retrieve("查询", max_results=3))
+
+    assert len(batch.items) == 3
+    assert batch.items[0].kind == "internal"
+    assert any(item.kind == "web" for item in batch.items)
+
