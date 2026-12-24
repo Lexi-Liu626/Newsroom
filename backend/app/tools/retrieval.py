@@ -132,19 +132,42 @@ class HybridRetrievalTool:
             return_exceptions=True,
         )
 
-        items: list[RetrievalItem] = []
+        internal_items: list[RetrievalItem] = []
+        web_items: list[RetrievalItem] = []
         issues: list[str] = []
-        for result in results:
+        for tool, result in zip(tools, results):
             if isinstance(result, SearchNotConfiguredError):
                 issues.append(f"网络检索未配置：{result.message}")
                 continue
             if isinstance(result, BaseException):
                 issues.append(f"检索异常：{type(result).__name__}")
                 continue
-            items.extend(result.items)
+            target = internal_items if isinstance(tool, InternalRetrievalTool) else web_items
+            target.extend(result.items)
             issues.extend(result.issues)
 
-        return RetrievalBatch(items=items[:max_results], issues=issues)
+        # 内部资料优先，但为网络来源保留名额；两类结果按轮次交错，避免
+        # 内部命中较多时把全部网页证据挤出结果集。
+        combined: list[RetrievalItem] = []
+        for index in range(max(len(internal_items), len(web_items))):
+            if index < len(internal_items):
+                combined.append(internal_items[index])
+            if index < len(web_items):
+                combined.append(web_items[index])
+
+        # 同一定位符只保留首次命中，避免重复片段占用结果配额。
+        unique: list[RetrievalItem] = []
+        seen: set[str] = set()
+        for item in combined:
+            key = item.locator.strip().lower()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+            if len(unique) >= max_results:
+                break
+
+        return RetrievalBatch(items=unique, issues=issues)
 
 
 def research_sources_from_items(items: list[RetrievalItem], prefix: str) -> list:
