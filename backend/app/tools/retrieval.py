@@ -142,7 +142,7 @@ class HybridRetrievalTool:
             if isinstance(result, BaseException):
                 issues.append(f"检索异常：{type(result).__name__}")
                 continue
-            target = internal_items if isinstance(tool, InternalRetrievalTool) else web_items
+            target = internal_items if tool is self._internal else web_items
             target.extend(result.items)
             issues.extend(result.issues)
 
