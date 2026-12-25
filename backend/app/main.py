@@ -20,7 +20,6 @@ from app.graph.workflow import NewsroomWorkflow
 from app.services.demo_service import DemoService
 from app.services.execution_service import ExecutionService
 from app.services.knowledge_service import KnowledgeService
-from app.services.report_service import SqlReportStore
 from app.tools.retrieval import InternalRetrievalTool
 from app.services.task_service import TaskService
 from app.services.task_store import TaskStore
@@ -68,7 +67,6 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        report_store = None
         if task_store is not None:
             application.state.task_service = TaskService(task_store)
         else:
@@ -79,11 +77,9 @@ def create_app(
             application.state.knowledge_service = KnowledgeService(
                 session_factory, Path('./data/knowledge')
             )
-            report_store = SqlReportStore(session_factory)
             application.state.task_service = TaskService(
                 SqlTaskStore(session_factory)
             )
-        application.state.report_store = report_store
         resolved_workflow = workflow
         if resolved_workflow is None:
             internal_tool = (
@@ -97,7 +93,6 @@ def create_app(
         application.state.execution_service = ExecutionService(
             application.state.task_service,
             workflow=resolved_workflow,
-            reports=report_store,
         )
         recovered = await application.state.execution_service.recover_stale_tasks()
         if recovered:
