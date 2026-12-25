@@ -311,3 +311,27 @@ def test_export_before_materials_ready_conflicts():
         response = client.get(f"{API}/{task_id}/delivery/export")
 
         assert response.status_code == 409
+
+
+def test_report_endpoints_work_with_in_memory_task_store():
+    with make_client() as client:
+        task_id = create_task(client)
+        accepted = client.post(f"{API}/{task_id}/execute")
+        assert accepted.status_code == 202
+        wait_for_status(client, task_id, "PENDING_REVIEW")
+
+        fact_reports = client.get(f"{API}/{task_id}/reports/fact-check")
+        special_reports = client.get(f"{API}/{task_id}/reports/special-check")
+
+        assert fact_reports.status_code == 200, fact_reports.text
+        assert special_reports.status_code == 200, special_reports.text
+        assert len(fact_reports.json()["data"]) == 1
+        assert len(special_reports.json()["data"]) == 1
+        assert fact_reports.json()["data"][0]["article_version"] == 2
+        assert special_reports.json()["data"][0]["article_version"] == 2
+
+        filtered = client.get(
+            f"{API}/{task_id}/reports/fact-check", params={"version": 1}
+        )
+        assert filtered.status_code == 200
+        assert filtered.json()["data"] == []
