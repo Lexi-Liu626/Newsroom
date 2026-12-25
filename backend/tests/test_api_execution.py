@@ -285,3 +285,9 @@ def test_events_for_missing_task_returns_404():
 
         assert response.status_code == 404
         assert response.json()["code"] == 2001
+
+
+def test_export_returns_markdown_when_materials_ready():
+
+
+def test_export_before_materials_ready_conflicts():
