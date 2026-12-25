@@ -119,7 +119,7 @@ def test_items_convert_to_research_sources():
     assert [source.source_id for source in sources] == ["DOC_0001", "DOC_0002"]
     assert sources[0].document_id == "doc-1"
     assert sources[0].url is None
-    assert sources[0].locator == "file:doc-1"
+    assert sources[0].locator == "file:doc-1#chunk-1"
     assert sources[1].url == "https://example.com/a"
 
 
