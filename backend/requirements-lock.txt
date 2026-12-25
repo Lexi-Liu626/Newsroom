@@ -1,5 +1,10 @@
 # Verified on Windows, Python 3.13.12 (2026-12-19).
 # Snapshot for reproducing the tested environment; requirements-dev.txt remains the dependency policy.
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+cffi==2.1.1
+pycparser==3.12
+PyJWT==2.15.1
 aiosqlite==0.22.1
 annotated-doc==0.0.7
 annotated-types==0.8.0

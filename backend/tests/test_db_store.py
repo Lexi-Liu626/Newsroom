@@ -1,6 +1,6 @@
 import asyncio
 
-from fastapi.testclient import TestClient
+from tests.auth_client import TestClient
 
 from app.db.session import dispose_db, init_db
 from app.db.task_store import SqlTaskStore

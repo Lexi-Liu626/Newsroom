@@ -2,6 +2,8 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 
+from app.api.auth import current_user
+from app.services.auth_service import Identity
 from app.api.deps import get_demo_service
 from app.api.response import ok
 from app.schemas.demo import DemoConfirmRequest, DemoReviewRequest, DemoStartRequest
@@ -22,9 +24,11 @@ async def demo_meta(
 async def start_demo_task(
     payload: DemoStartRequest,
     request: Request,
+    identity: Identity = Depends(current_user),
     service: DemoService = Depends(get_demo_service),
 ) -> Any:
     job = service.start(
+        user_id=identity.user.id,
         topic=payload.topic,
         description=payload.description,
         requirements=payload.requirements,

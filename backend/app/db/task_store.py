@@ -27,10 +27,12 @@ class SqlTaskStore:
     ) -> None:
         self._session_factory = session_factory
 
-    async def add(self, task: NewsTaskState) -> None:
+    async def add(self, task: NewsTaskState, *, user_id: int | None = None) -> None:
         async with self._session_factory() as session:
             async with session.begin():
-                session.add(TaskRecord.from_state(task))
+                record = TaskRecord.from_state(task)
+                record.user_id = user_id
+                session.add(record)
                 await self._sync_article_version(session, task)
                 await self._sync_events(session, task)
 
@@ -102,11 +104,16 @@ class SqlTaskStore:
         else:
             session.add(ArticleVersionRecord.from_version(snapshot))
 
-    async def list_all(self) -> list[NewsTaskState]:
+    async def owner_id(self, task_id: str) -> int | None:
         async with self._session_factory() as session:
-            records = (
-                await session.scalars(select(TaskRecord))
-            ).all()
+            return await session.scalar(select(TaskRecord.user_id).where(TaskRecord.task_id == task_id))
+
+    async def list_all(self, *, user_id: int | None = None) -> list[NewsTaskState]:
+        async with self._session_factory() as session:
+            query = select(TaskRecord)
+            if user_id is not None:
+                query = query.where(TaskRecord.user_id == user_id)
+            records = (await session.scalars(query)).all()
             return [record.to_state() for record in records]
 
     async def add_event(self, task_id: str, entry: ExecutionLogEntry) -> None:

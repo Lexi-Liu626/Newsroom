@@ -1,7 +1,7 @@
 import time
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.auth_client import TestClient
 
 from app.graph.nodes import create_default_agents
 from app.graph.workflow import NewsroomWorkflow

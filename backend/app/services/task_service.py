@@ -17,6 +17,7 @@ class TaskService:
         topic: str,
         description: str,
         requirements: TaskRequirements,
+        user_id: int | None = None,
     ) -> NewsTaskState:
         state = NewsTaskState(
             task_id=generate_id("TASK"),
@@ -24,8 +25,11 @@ class TaskService:
             description=description,
             requirements=requirements,
         )
-        await self._store.add(state)
+        await self._store.add(state, user_id=user_id)
         return state
+
+    async def owner_id(self, task_id: str) -> int | None:
+        return await self._store.owner_id(task_id)
 
     async def get_task(self, task_id: str) -> NewsTaskState:
         state = await self._store.get(task_id)
@@ -40,8 +44,9 @@ class TaskService:
         keyword: str | None = None,
         page: int = 1,
         page_size: int = 20,
+        user_id: int | None = None,
     ) -> tuple[list[NewsTaskState], int]:
-        tasks = await self._store.list_all()
+        tasks = await self._store.list_all(user_id=user_id)
         if status is not None:
             tasks = [task for task in tasks if task.task_status == status]
         if keyword:
