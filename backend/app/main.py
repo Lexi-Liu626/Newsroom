@@ -7,12 +7,15 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.response import get_request_id
 from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
+from app.db.base import Base
+from app.services.auth_service import AuthService
 from app.db.session import dispose_db, init_db
 from app.db.task_store import SqlTaskStore
 from app.graph.nodes import create_default_agents
@@ -68,7 +71,13 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
+        auth_engine = None
         if task_store is not None:
+            # Keep injected in-memory workflows independent of the real newsroom database.
+            auth_engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+            async with auth_engine.begin() as connection:
+                await connection.run_sync(Base.metadata.create_all)
+            session_factory = async_sessionmaker(auth_engine, expire_on_commit=False)
             report_store = InMemoryReportStore()
             application.state.task_service = TaskService(task_store)
         else:
@@ -83,6 +92,7 @@ def create_app(
             application.state.task_service = TaskService(
                 SqlTaskStore(session_factory)
             )
+        application.state.auth_service = AuthService(session_factory, resolved_settings)
         application.state.report_store = report_store
         resolved_workflow = workflow
         if resolved_workflow is None:
@@ -105,6 +115,8 @@ def create_app(
         try:
             yield
         finally:
+            if auth_engine is not None:
+                await auth_engine.dispose()
             if task_store is None:
                 await dispose_db()
 
@@ -192,6 +204,8 @@ def create_app(
 
     @app.get("/demo", include_in_schema=False)
     async def demo_console() -> FileResponse:
+        if resolved_settings.environment != "development":
+            raise AppError(2001, "资源不存在", 404)
         return FileResponse(WEB_DIR / "demo.html")
 
     return app

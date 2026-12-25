@@ -4,7 +4,7 @@ import asyncio
 from datetime import datetime, timezone
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.auth_client import TestClient
 
 from app.agents.chief_editor import ChiefReviewAgent
 from app.agents.contracts import EditorInput, ReporterInput

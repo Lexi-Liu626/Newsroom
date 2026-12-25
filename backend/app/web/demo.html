@@ -315,9 +315,17 @@ function toast(message) {
   el._hide = setTimeout(() => el.classList.remove("show"), 3600);
 }
 
+let accessToken;
 async function call(path, options = {}) {
+  if (!accessToken) {
+    const session = await fetch("/api/news/auth/restore", {
+      method: "POST", headers: { "X-Newsroom-Request": "restore" }
+    });
+    if (!session.ok) throw new Error("请先在同一站点的 Newsroom 前端登录，再打开联调台");
+    accessToken = (await session.json()).data.access_token;
+  }
   const res = await fetch(API + path, {
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken },
     ...options
   });
   let body = null;

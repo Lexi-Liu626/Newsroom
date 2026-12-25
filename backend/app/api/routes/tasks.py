@@ -1,5 +1,7 @@
 from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.api.auth import current_user
+from app.services.auth_service import Identity
 from app.api.deps import get_execution_service, get_task_service
 from app.api.response import ok
 from app.schemas.api import (
@@ -24,9 +26,11 @@ router = APIRouter(prefix="/tasks", tags=["tasks"])
 async def create_task(
     payload: TaskCreateRequest,
     request: Request,
+    identity: Identity = Depends(current_user),
     service: TaskService = Depends(get_task_service),
 ) -> ApiResponse[TaskCreateResponse]:
     state = await service.create_task(
+        user_id=identity.user.id,
         topic=payload.topic,
         description=payload.description,
         requirements=payload.requirements,
@@ -44,6 +48,7 @@ async def create_task(
 @router.get("", response_model=ApiResponse[Page[TaskSummary]])
 async def list_tasks(
     request: Request,
+    identity: Identity = Depends(current_user),
     status: TaskStatus | None = Query(default=None),
     keyword: str | None = Query(default=None, max_length=200),
     page: int = Query(default=1, ge=1),
@@ -51,6 +56,7 @@ async def list_tasks(
     service: TaskService = Depends(get_task_service),
 ) -> ApiResponse[Page[TaskSummary]]:
     tasks, total = await service.list_tasks(
+        user_id=None if identity.user.role == "admin" else identity.user.id,
         status=status,
         keyword=keyword,
         page=page,

@@ -24,6 +24,7 @@ _REVISION_DECISIONS = {HumanDecision.REQUEST_EDIT, HumanDecision.REQUEST_RESEARC
 class DemoJob:
     task_id: str
     state: NewsTaskState
+    user_id: int | None = None
     running: bool = True
     error: str | None = None
     interrupt: dict[str, Any] | None = None
@@ -51,12 +52,16 @@ class DemoService:
             "max_revision_rounds": settings.max_revision_rounds,
         }
 
+    def owner_id(self, task_id: str) -> int | None:
+        return self._get(task_id).user_id
+
     def start(
         self,
         *,
         topic: str,
         description: str,
         requirements: TaskRequirements,
+        user_id: int | None = None,
     ) -> DemoJob:
         task_id = generate_id("DEMO")
         state = NewsTaskState(
@@ -65,7 +70,7 @@ class DemoService:
             description=description,
             requirements=requirements,
         )
-        job = DemoJob(task_id=task_id, state=state)
+        job = DemoJob(task_id=task_id, state=state, user_id=user_id)
         self._jobs[task_id] = job
         job.handle = asyncio.create_task(self._run(job, state))
         return job

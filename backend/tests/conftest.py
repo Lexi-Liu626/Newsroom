@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
+from tests.auth_client import TestClient
 
 from app.core.config import Settings
 from app.main import create_app
@@ -53,6 +53,7 @@ def db_settings(tmp_path):
 
 
 @pytest.fixture()
-def db_client(db_settings):
+def db_client(db_settings, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # Keep knowledge uploads out of the development data folder.
     with TestClient(create_app(settings=db_settings)) as test_client:
         yield test_client
