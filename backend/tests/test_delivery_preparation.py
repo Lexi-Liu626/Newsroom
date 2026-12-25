@@ -141,3 +141,11 @@ def test_package_derives_source_ids_from_sources():
     )
 
     assert package.source_ids == ["SRC_0001"]
+
+
+def test_package_rejects_special_report_from_another_task():
+    payload = _payload().model_dump(mode="json")
+    payload["special_check_report"]["task_id"] = "TASK_OTHER"
+
+    with pytest.raises(ValidationError, match="special_check_report.task_id"):
+        DeliveryPreparationInput.model_validate(payload)
