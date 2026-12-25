@@ -124,10 +124,10 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
             claims = await self._extract_claims(payload)
             try:
                 hits, search_issues = await self._search_evidence(claims)
-            except SearchNotConfiguredError as exc:
+            except SearchError as exc:
                 if self._internal is None:
                     raise
-                hits, search_issues = [], [f"网络检索未配置：{exc.message}"]
+                hits, search_issues = [], [f"网络检索失败：{exc.message}"]
             internal_items, internal_issues = await self._search_internal(claims)
             evidence = merge_sources(
                 payload.sources, hits, prefix="EVID", limit=MAX_EVIDENCE,
@@ -245,6 +245,7 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
                 "source_id": source.source_id,
                 "title": source.title,
                 "url": source.url,
+                "document_id": source.document_id,
                 "summary": source.summary,
             }
             for source in evidence
