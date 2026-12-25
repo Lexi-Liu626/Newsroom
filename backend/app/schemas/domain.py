@@ -37,7 +37,8 @@ class EditorialPlan(StrictModel):
 class ResearchSource(StrictModel):
     source_id: str = Field(min_length=1)
     title: str = Field(min_length=1)
-    url: str = Field(pattern=URL_PATTERN)
+    url: str | None = Field(default=None, pattern=URL_PATTERN)
+    document_id: str | None = None
     publisher: str | None = None
     published_at: datetime | None = None
     summary: str | None = None
@@ -57,7 +58,8 @@ class EditingReport(StrictModel):
 
 class SourceEvidence(StrictModel):
     source_id: str = Field(min_length=1)
-    url: str = Field(pattern=URL_PATTERN)
+    url: str | None = Field(default=None, pattern=URL_PATTERN)
+    document_id: str | None = None
     supporting_excerpt: str = Field(min_length=1)
 
 
