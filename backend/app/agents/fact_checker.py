@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 MAX_CLAIMS = 8
 EVIDENCE_PER_CLAIM = 3
+INTERNAL_RESULTS_PER_CLAIM = 2
 MAX_EVIDENCE = 24
 SEARCH_CONCURRENCY = 3
 
@@ -122,18 +123,19 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
         )
         try:
             claims = await self._extract_claims(payload)
-            try:
-                hits, search_issues = await self._search_evidence(claims)
-            except SearchError as exc:
-                if self._internal is None:
-                    raise
-                hits, search_issues = [], [f"网络检索失败：{exc.message}"]
+            hits, search_issues = await self._search_evidence(claims)
             internal_items, internal_issues = await self._search_internal(claims)
             evidence = merge_sources(
-                payload.sources, hits, prefix="EVID", limit=MAX_EVIDENCE,
+                payload.sources,
+                hits,
+                prefix="EVID",
+                limit=MAX_EVIDENCE,
             )
             evidence = merge_internal_sources(
-                evidence, internal_items, prefix="DOC", limit=MAX_EVIDENCE,
+                evidence,
+                internal_items,
+                prefix="DOC",
+                limit=MAX_EVIDENCE,
             )
             finding = await self._verify_claims(
                 payload, claims, evidence, [*search_issues, *internal_issues]
@@ -158,32 +160,6 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
                 output.error.code if output.error else "unknown",
             )
             return output
-
-    async def _search_internal(
-        self, claims: list[str]
-    ) -> tuple[list[RetrievalItem], list[str]]:
-        if self._internal is None:
-            return [], []
-        semaphore = asyncio.Semaphore(SEARCH_CONCURRENCY)
-
-        async def search_one(claim: str):
-            async with semaphore:
-                return await self._internal.retrieve(
-                    claim, max_results=2
-                )
-
-        results = await asyncio.gather(*(
-            search_one(claim) for claim in claims
-        ), return_exceptions=True)
-        items: list[RetrievalItem] = []
-        issues: list[str] = []
-        for claim, result in zip(claims, results):
-            if isinstance(result, BaseException):
-                issues.append(f"断言「{claim}」内部资料检索失败：{type(result).__name__}")
-                continue
-            items.extend(result.items)
-            issues.extend(result.issues)
-        return items, dedupe_strings(issues)
 
     async def _extract_claims(self, payload: FactCheckerInput) -> list[str]:
         spec = load_prompt("fact_checker", "extract_claims")
@@ -231,6 +207,49 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
         if failures == len(claims):
             raise SearchError("所有断言的检索均失败", retryable=True)
         return hits, issues
+
+    async def _search_internal(
+        self, claims: list[str]
+    ) -> tuple[list[RetrievalItem], list[str]]:
+        """在内部资料库中为每条断言取证；未配置资料库时直接跳过。"""
+
+        if self._internal is None:
+            return [], []
+
+        semaphore = asyncio.Semaphore(SEARCH_CONCURRENCY)
+
+        async def retrieve_one(claim: str) -> object:
+            async with semaphore:
+                return await self._internal.retrieve(
+                    claim, max_results=INTERNAL_RESULTS_PER_CLAIM
+                )
+
+        results = await asyncio.gather(
+            *(retrieve_one(claim) for claim in claims),
+            return_exceptions=True,
+        )
+
+        items: list[RetrievalItem] = []
+        issues: list[str] = []
+        for claim, result in zip(claims, results):
+            if isinstance(result, BaseException):
+                issues.append(
+                    f"断言「{claim}」内部资料检索异常：{type(result).__name__}"
+                )
+                continue
+            items.extend(result.items)
+            issues.extend(result.issues)
+
+        # 同一片段可能被多条断言命中，按文件标识与片段去重。
+        unique: list[RetrievalItem] = []
+        seen: set[str] = set()
+        for item in items:
+            key = f"{item.document_id}|{item.snippet[:80]}"
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        return unique, issues
 
     async def _verify_claims(
         self,
@@ -318,6 +337,7 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
                 SourceEvidence(
                     source_id=source.source_id,
                     url=source.url,
+                    document_id=source.document_id,
                     supporting_excerpt=excerpt or source.title,
                 )
             )
