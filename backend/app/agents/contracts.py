@@ -249,6 +249,10 @@ class DeliveryPreparationInput(AgentInput):
             raise ValueError("delivery rejects articles with FAILED fact check")
         if self.special_check_report.result == SpecialCheckResult.BLOCKED:
             raise ValueError("delivery rejects articles with BLOCKED special check")
+        if self.special_check_report.task_id != self.task_id:
+            raise ValueError(
+                "special_check_report.task_id does not match task_id"
+            )
         for name, report in (
             ("fact_check_report", self.fact_check_report),
             ("special_check_report", self.special_check_report),

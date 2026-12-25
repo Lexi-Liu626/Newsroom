@@ -8,12 +8,13 @@ from pydantic import Field, field_validator
 from app.agents.base import BaseAgent
 from app.agents.contracts import ReporterInput, ReporterOutput
 from app.agents.runtime import complete_validated, dump_json, failure, failure_for
-from app.agents.sources import dedupe_strings, merge_sources
+from app.agents.sources import dedupe_strings, merge_internal_sources, merge_sources
 from app.core.llm import LLMClient, OpenAICompatibleClient
 from app.prompts.loader import load_prompt
 from app.schemas.base import StrictModel
 from app.schemas.domain import ArticleContent, ResearchSource
 from app.schemas.enums import AgentName, RevisionTarget
+from app.tools.retrieval import RetrievalTool
 from app.tools.search import SearchHit, SearchTool, TavilySearchTool
 
 logger = logging.getLogger(__name__)
@@ -65,9 +66,11 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
         *,
         llm: LLMClient | None = None,
         search: SearchTool | None = None,
+        retrieval: RetrievalTool | None = None,
     ) -> None:
         self._llm = llm or OpenAICompatibleClient()
         self._search = search or TavilySearchTool()
+        self._retrieval = retrieval
 
     async def run(self, payload: ReporterInput) -> ReporterOutput:
         logger.info("reporter start task_id=%s", payload.task_id)
@@ -139,11 +142,30 @@ class ReporterAgent(BaseAgent[ReporterInput, ReporterOutput]):
             validate=lambda data: QueryPayload.model_validate(data),
         )
 
+        if self._retrieval is not None:
+            batches = await asyncio.gather(
+                *(self._retrieval.retrieve(query, max_results=SEARCH_RESULTS_PER_QUERY)
+                  for query in queries.queries)
+            )
+            items = [item for batch in batches for item in batch.items]
+            web_hits = [
+                SearchHit(title=item.title, url=item.locator, summary=item.snippet,
+                          published_at=item.published_at)
+                for item in items if item.kind == "web"
+            ]
+            internal_items = [item for item in items if item.kind == "internal"]
+            sources = merge_sources(
+                payload.existing_sources, web_hits, prefix="SRC",
+                limit=len(payload.existing_sources) + MAX_SOURCES // 2,
+            )
+            return merge_internal_sources(
+                sources, internal_items, prefix="DOC",
+                limit=len(payload.existing_sources) + MAX_SOURCES,
+            )
+
         hits = await self._search_all(queries.queries)
         return merge_sources(
-            payload.existing_sources,
-            hits,
-            prefix="SRC",
+            payload.existing_sources, hits, prefix="SRC",
             limit=len(payload.existing_sources) + MAX_SOURCES,
         )
 

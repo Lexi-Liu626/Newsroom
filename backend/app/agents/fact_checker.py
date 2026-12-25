@@ -8,7 +8,7 @@ from pydantic import Field, field_validator
 from app.agents.base import BaseAgent
 from app.agents.contracts import FactCheckerInput, FactCheckerOutput
 from app.agents.runtime import complete_validated, dump_json, failure_for
-from app.agents.sources import dedupe_strings, merge_sources
+from app.agents.sources import dedupe_strings, merge_internal_sources, merge_sources
 from app.core.llm import LLMClient, OpenAICompatibleClient
 from app.prompts.loader import load_prompt
 from app.schemas.base import StrictModel
@@ -24,6 +24,7 @@ from app.schemas.enums import (
     ClaimVerificationResult,
     FactCheckOverallResult,
 )
+from app.tools.retrieval import RetrievalItem, RetrievalTool
 from app.tools.search import (
     SearchError,
     SearchHit,
@@ -36,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 MAX_CLAIMS = 8
 EVIDENCE_PER_CLAIM = 3
+INTERNAL_RESULTS_PER_CLAIM = 2
 MAX_EVIDENCE = 24
 SEARCH_CONCURRENCY = 3
 
@@ -106,9 +108,11 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
         *,
         llm: LLMClient | None = None,
         search: SearchTool | None = None,
+        internal: RetrievalTool | None = None,
     ) -> None:
         self._llm = llm or OpenAICompatibleClient()
         self._search = search or TavilySearchTool()
+        self._internal = internal
 
     async def run(self, payload: FactCheckerInput) -> FactCheckerOutput:
         logger.info(
@@ -120,14 +124,21 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
         try:
             claims = await self._extract_claims(payload)
             hits, search_issues = await self._search_evidence(claims)
+            internal_items, internal_issues = await self._search_internal(claims)
             evidence = merge_sources(
                 payload.sources,
                 hits,
                 prefix="EVID",
                 limit=MAX_EVIDENCE,
             )
+            evidence = merge_internal_sources(
+                evidence,
+                internal_items,
+                prefix="DOC",
+                limit=MAX_EVIDENCE,
+            )
             finding = await self._verify_claims(
-                payload, claims, evidence, search_issues
+                payload, claims, evidence, [*search_issues, *internal_issues]
             )
             output = FactCheckerOutput(
                 verification_report=finding,
@@ -197,6 +208,49 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
             raise SearchError("所有断言的检索均失败", retryable=True)
         return hits, issues
 
+    async def _search_internal(
+        self, claims: list[str]
+    ) -> tuple[list[RetrievalItem], list[str]]:
+        """在内部资料库中为每条断言取证；未配置资料库时直接跳过。"""
+
+        if self._internal is None:
+            return [], []
+
+        semaphore = asyncio.Semaphore(SEARCH_CONCURRENCY)
+
+        async def retrieve_one(claim: str) -> object:
+            async with semaphore:
+                return await self._internal.retrieve(
+                    claim, max_results=INTERNAL_RESULTS_PER_CLAIM
+                )
+
+        results = await asyncio.gather(
+            *(retrieve_one(claim) for claim in claims),
+            return_exceptions=True,
+        )
+
+        items: list[RetrievalItem] = []
+        issues: list[str] = []
+        for claim, result in zip(claims, results):
+            if isinstance(result, BaseException):
+                issues.append(
+                    f"断言「{claim}」内部资料检索异常：{type(result).__name__}"
+                )
+                continue
+            items.extend(result.items)
+            issues.extend(result.issues)
+
+        # 同一片段可能被多条断言命中，按文件标识与片段去重。
+        unique: list[RetrievalItem] = []
+        seen: set[str] = set()
+        for item in items:
+            key = f"{item.document_id}|{item.snippet[:80]}"
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(item)
+        return unique, issues
+
     async def _verify_claims(
         self,
         payload: FactCheckerInput,
@@ -210,6 +264,7 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
                 "source_id": source.source_id,
                 "title": source.title,
                 "url": source.url,
+                "document_id": source.document_id,
                 "summary": source.summary,
             }
             for source in evidence
@@ -282,6 +337,8 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
                 SourceEvidence(
                     source_id=source.source_id,
                     url=source.url,
+                    document_id=source.document_id,
+                    chunk_id=source.chunk_id,
                     supporting_excerpt=excerpt or source.title,
                 )
             )

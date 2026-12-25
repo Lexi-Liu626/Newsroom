@@ -47,6 +47,7 @@ from app.schemas.enums import (
     TaskStatus,
     WorkflowStage,
 )
+from app.tools.retrieval import HybridRetrievalTool, RetrievalTool, WebRetrievalTool
 from app.tools.search import SearchTool, TavilySearchTool
 
 
@@ -65,14 +66,19 @@ def create_default_agents(
     *,
     llm: LLMClient | None = None,
     search: SearchTool | None = None,
+    internal: RetrievalTool | None = None,
 ) -> WorkflowAgents:
     client = llm or OpenAICompatibleClient()
     search_tool = search or TavilySearchTool()
+    retrieval_tool = (
+        HybridRetrievalTool(internal=internal, web=WebRetrievalTool(search_tool))
+        if internal is not None else None
+    )
     return WorkflowAgents(
         planning=ChiefPlanningAgent(llm=client),
-        reporter=ReporterAgent(llm=client, search=search_tool),
+        reporter=ReporterAgent(llm=client, search=search_tool, retrieval=retrieval_tool),
         editor=EditorAgent(llm=client),
-        fact_checker=FactCheckerAgent(llm=client, search=search_tool),
+        fact_checker=FactCheckerAgent(llm=client, search=search_tool, internal=internal),
         special_checker=SpecialCheckAgent(),
         review=ChiefReviewAgent(llm=client),
         delivery_preparer=DeliveryPreparationAgent(),

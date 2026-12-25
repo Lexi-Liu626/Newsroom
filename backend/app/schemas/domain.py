@@ -37,11 +37,22 @@ class EditorialPlan(StrictModel):
 class ResearchSource(StrictModel):
     source_id: str = Field(min_length=1)
     title: str = Field(min_length=1)
-    url: str = Field(pattern=URL_PATTERN)
+    url: str | None = Field(default=None, pattern=URL_PATTERN)
+    document_id: str | None = None
+    chunk_id: str | None = None
     publisher: str | None = None
     published_at: datetime | None = None
     summary: str | None = None
     retrieved_at: datetime = Field(default_factory=utc_now)
+
+    @property
+    def locator(self) -> str:
+        if self.url:
+            return self.url
+        if self.document_id:
+            suffix = f"#{self.chunk_id}" if self.chunk_id else ""
+            return f"file:{self.document_id}{suffix}"
+        return ""
 
 
 class ArticleContent(StrictModel):
@@ -57,7 +68,9 @@ class EditingReport(StrictModel):
 
 class SourceEvidence(StrictModel):
     source_id: str = Field(min_length=1)
-    url: str = Field(pattern=URL_PATTERN)
+    url: str | None = Field(default=None, pattern=URL_PATTERN)
+    document_id: str | None = None
+    chunk_id: str | None = None
     supporting_excerpt: str = Field(min_length=1)
 
 
@@ -152,6 +165,36 @@ class DeliveryPackage(StrictModel):
     source_ids: list[str] = Field(default_factory=list)
     prepared_at: datetime = Field(default_factory=utc_now)
     note: str | None = None
+
+
+    # 预发布材料内容：供用户复核、导出和自行提交外部渠道，系统本身不对外发布。
+    title: str | None = None
+    content: str | None = None
+    sources: list[ResearchSource] = Field(default_factory=list)
+    fact_check_summary: str | None = None
+    special_check_summary: str | None = None
+    export_filename: str | None = None
+
+    @model_validator(mode="after")
+    def _material_consistency(self) -> "DeliveryPackage":
+        if self.title is not None and not self.title.strip():
+            raise ValueError("title must not be blank when provided")
+        if self.content is not None and not self.content.strip():
+            raise ValueError("content must not be blank when provided")
+        if self.sources and not self.source_ids:
+            self.source_ids = [source.source_id for source in self.sources]
+        if self.source_ids and self.sources:
+            missing = [
+                source_id
+                for source_id in self.source_ids
+                if source_id not in {s.source_id for s in self.sources}
+            ]
+            if missing:
+                raise ValueError(
+                    "source_ids contain ids missing from sources: "
+                    + ", ".join(missing[:3])
+                )
+        return self
 
 
 class RevisionRequest(StrictModel):

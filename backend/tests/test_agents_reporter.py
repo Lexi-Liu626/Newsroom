@@ -5,6 +5,7 @@ from app.agents.reporter import ReporterAgent
 from app.core.llm import LLMError
 from app.schemas.domain import RevisionRequest
 from app.schemas.enums import AgentStatus, RevisionTarget
+from app.tools.retrieval import RetrievalBatch, RetrievalItem
 from app.tools.search import SearchError, SearchNotConfiguredError
 from tests.fakes import (
     FakeLLM,
@@ -245,3 +246,46 @@ def test_reporter_maps_llm_configuration_error():
     assert output.error is not None
     assert output.error.code == "LLM_NOT_CONFIGURED"
     assert output.error.retryable is False
+
+
+
+class FakeRetrieval:
+    async def retrieve(self, query: str, max_results: int = 5):
+        return RetrievalBatch(
+            items=[
+                RetrievalItem(
+                    title="内部资料",
+                    locator="file:doc-1#chunk-1",
+                    snippet="内部资料片段",
+                    kind="internal",
+                    document_id="doc-1",
+                ),
+                RetrievalItem(
+                    title="网页资料",
+                    locator="https://example.com/source",
+                    snippet="网页资料摘要",
+                    kind="web",
+                ),
+            ]
+        )
+
+
+def test_reporter_uses_shared_retrieval_and_keeps_internal_locator():
+    llm = FakeLLM([{"queries": ["高校人工智能案例"]}, DRAFT_RESPONSE])
+    agent = ReporterAgent(llm=llm, retrieval=FakeRetrieval())
+
+    output = run_agent(
+        agent,
+        ReporterInput(
+            task_id="TASK_001",
+            editorial_plan=make_plan(),
+            requirements=make_requirements(),
+        ),
+    )
+
+    assert output.status == AgentStatus.COMPLETED
+    internal = next(source for source in output.sources if source.document_id)
+    web = next(source for source in output.sources if source.url)
+    assert internal.locator == "file:doc-1#chunk-1"
+    assert internal.chunk_id == "chunk-1"
+    assert web.url == "https://example.com/source"
