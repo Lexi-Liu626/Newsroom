@@ -97,6 +97,7 @@ def merge_internal_sources(
                 source_id=f"{prefix}_{index:04d}",
                 title=item.title.strip() or item.locator,
                 document_id=item.document_id,
+                chunk_id=(item.locator.partition("#")[2] or None),
                 summary=item.snippet.strip() or None,
                 retrieved_at=item.retrieved_at,
             )
