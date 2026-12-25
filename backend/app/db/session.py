@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import (
 from app.db.base import Base
 from app.models import (
     ArticleVersionRecord, ExecutionEventRecord, TaskRecord, KnowledgeDocument,
-    KnowledgeChunk, FactCheckReportRecord, SpecialCheckReportRecord,
+    KnowledgeChunk,
 )  # noqa: F401
 
 _engine: AsyncEngine | None = None
