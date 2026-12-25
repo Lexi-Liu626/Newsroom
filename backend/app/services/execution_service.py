@@ -63,14 +63,13 @@ class ExecutionService:
 
     async def execute(self, task_id: str) -> NewsTaskState:
         state = await self._tasks.get_task(task_id)
-        await self._ensure_idle(task_id)
         if state.paused:
             raise ConflictError("任务已暂停，请先恢复")
         if state.task_status == TaskStatus.RUNNING:
             raise ConflictError("任务正在执行")
         if state.task_status != TaskStatus.CREATED:
             raise ConflictError(f"任务状态 {state.task_status} 不允许执行")
-
+        await self._ensure_idle(task_id)
         token = await self._acquire(task_id)
         state.task_status = TaskStatus.RUNNING
         state.current_stage = WorkflowStage.CHIEF_PLANNING
@@ -189,7 +188,20 @@ class ExecutionService:
     ) -> NewsTaskState:
         await self._tasks.get_task(task_id)
         await self._ensure_idle(task_id, wait=True)
-        token = await self._acquire(task_id)
+        # A competing edit can acquire the persistent lock before its job is
+        # registered locally. Retry briefly, then re-read under the lock so a
+        # stale base version becomes a conflict rather than a transient busy.
+        for attempt in range(500):
+            try:
+                token = await self._acquire(task_id)
+                break
+            except BusyError:
+                latest = await self._tasks.get_task(task_id)
+                if base_version is not None and base_version != (latest.article_version or 0):
+                    raise ConflictError("稿件版本已更新，请刷新后重试") from None
+                if attempt == 499:
+                    raise
+                await asyncio.sleep(0.01)
         started = False
         try:
             # Re-read after acquiring the same lock used by background jobs.
@@ -345,19 +357,23 @@ class ExecutionService:
             failed.touch()
             await self._tasks.save_state(failed)
         finally:
-            latest = job.latest_state
-            if (
-                latest.paused
-                and latest.task_status
-                not in {TaskStatus.CREATED, TaskStatus.RUNNING}
-            ):
-                latest.paused = False
-                latest.touch()
-                await self._tasks.save_state(latest)
-            await self._persist_reports(latest)
-            if self._jobs.get(job.task_id) is job:
-                self._jobs.pop(job.task_id, None)
-            await self._tasks.release_lock(job.task_id, token)
+            try:
+                latest = job.latest_state
+                if (
+                    latest.paused
+                    and latest.task_status
+                    not in {TaskStatus.CREATED, TaskStatus.RUNNING}
+                ):
+                    latest.paused = False
+                    latest.touch()
+                    await self._tasks.save_state(latest)
+                await self._persist_reports(latest)
+            finally:
+                try:
+                    await self._tasks.release_lock(job.task_id, token)
+                finally:
+                    if self._jobs.get(job.task_id) is job:
+                        self._jobs.pop(job.task_id, None)
 
     async def _persist_reports(self, state: NewsTaskState) -> None:
         """把本次运行产生的核查 / 专项检查报告落库；失败不影响主流程。"""
