@@ -9,14 +9,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.core.config import get_settings
-from app.core.errors import BusyError, ConflictError
+from app.core.errors import BusyError, ConflictError, ReportStoreNotConfigured
 from app.core.utils import generate_id
 from app.graph.state import NewsTaskState
 from app.graph.workflow import NewsroomWorkflow, state_from_values
-from app.schemas.article import ArticleRevision
 from app.schemas.domain import ArticleContent, DeliveryPackage, ErrorInfo, ExecutionLogEntry
 from app.schemas.enums import HumanDecision, TaskStatus, WorkflowStage
 from app.services.task_service import TaskService
+from app.services.report_service import ReportStore
 
 logger = logging.getLogger(__name__)
 
@@ -38,9 +38,11 @@ class ExecutionService:
         *,
         workflow: NewsroomWorkflow | None = None,
         lock_ttl_seconds: int | None = None,
+        reports: ReportStore | None = None,
     ) -> None:
         self._tasks = tasks
         self._workflow = workflow
+        self._reports = reports
         self._lock_ttl = (
             get_settings().execution_lock_ttl_seconds
             if lock_ttl_seconds is None
@@ -140,8 +142,12 @@ class ExecutionService:
         revision_reason: str | None = None,
         revision_requirements: list[str] | None = None,
     ) -> NewsTaskState:
-        await self._tasks.get_task(task_id)
+        state = await self._tasks.get_task(task_id)
         await self._ensure_idle(task_id, wait=True)
+        if state.task_status != TaskStatus.HUMAN_REVIEW:
+            raise ConflictError("当前任务不在待人工处理状态")
+        if not await self.workflow.has_pending_interrupt(task_id):
+            raise ConflictError("任务当前不在等待人工输入")
 
         payload: dict[str, Any] = {"decision": decision.value}
         if comments:
@@ -153,91 +159,59 @@ class ExecutionService:
             ]
 
         token = await self._acquire(task_id)
-        started = False
-        try:
-            state = await self._tasks.get_task(task_id)
-            if state.task_status != TaskStatus.HUMAN_REVIEW:
-                raise ConflictError("当前任务不在待人工处理状态")
-            if not await self.workflow.has_pending_interrupt(task_id):
-                raise ConflictError("任务当前不在等待人工输入")
-            state.task_status = TaskStatus.RUNNING
-            state.paused = False
-            state.touch()
-            await self._tasks.save_state(state)
-            self._start_job(
-                state,
-                token,
-                lambda: self.workflow.stream_continue(task_id, payload),
-            )
-            started = True
-            return state
-        finally:
-            if not started:
-                await self._tasks.release_lock(task_id, token)
+        state.task_status = TaskStatus.RUNNING
+        state.paused = False
+        state.touch()
+        await self._tasks.save_state(state)
+        self._start_job(
+            state,
+            token,
+            lambda: self.workflow.stream_continue(task_id, payload),
+        )
+        return state
 
     async def submit_manual_edit(
         self,
         task_id: str,
         *,
         article: ArticleContent,
-        version: int | None = None,
-        base_version: int | None = None,
-        change_summary: str = "人工编辑",
+        version: int,
     ) -> NewsTaskState:
-        await self._tasks.get_task(task_id)
+        state = await self._tasks.get_task(task_id)
         await self._ensure_idle(task_id, wait=True)
+        if state.task_status not in {TaskStatus.HUMAN_REVIEW, TaskStatus.PENDING_REVIEW}:
+            raise ConflictError("当前任务不在可编辑环节")
+        current_version = state.article_version or 0
+        if version <= current_version:
+            raise ConflictError(f"新版本号必须大于当前版本 {current_version}")
+
         token = await self._acquire(task_id)
-        started = False
-        try:
-            # Re-read after acquiring the same lock used by background jobs.
-            state = await self._tasks.get_task(task_id)
-            if state.task_status not in {TaskStatus.HUMAN_REVIEW, TaskStatus.PENDING_REVIEW}:
-                raise ConflictError("当前任务不在可编辑环节")
-            current_version = state.article_version or 0
-            if base_version is not None and base_version != current_version:
-                raise ConflictError("稿件版本已更新，请刷新后重试")
-            # Keep C's service-level version argument compatible; HTTP callers
-            # supply only base_version and the server chooses the next version.
-            if version is not None and version <= current_version:
-                raise ConflictError(f"新版本号必须大于当前版本 {current_version}")
-            if version is not None and version != current_version + 1:
-                raise ConflictError("新版本号必须连续递增")
-            if version is None and base_version is None:
-                raise ConflictError("必须提供编辑基准版本")
+        state.edited_article = article
+        state.article_id = state.article_id or generate_id("ART")
+        state.article_version = version
+        state.fact_check_report = None
+        state.special_check_report = None
+        state.chief_decision = None
+        state.review_comments = None
+        state.human_decision = None
+        state.revision_request = None
+        state.delivery_package = None
+        state.task_status = TaskStatus.RUNNING
+        state.current_stage = WorkflowStage.FACT_CHECK
+        state.paused = False
+        state.error = None
+        state.touch()
+        await self._tasks.save_state(state)
 
-            state.edited_article = article
-            state.editor_source_issues = []
-            state.article_id = state.article_id or generate_id("ART")
-            state.article_version = current_version + 1
-            state.article_revision = ArticleRevision(
-                editor_name="human", change_summary=change_summary
-            )
-            state.fact_check_report = None
-            state.special_check_report = None
-            state.chief_decision = None
-            state.review_comments = None
-            state.human_decision = None
-            state.revision_request = None
-            state.delivery_package = None
-            state.task_status = TaskStatus.RUNNING
-            state.current_stage = WorkflowStage.FACT_CHECK
-            state.paused = False
-            state.error = None
-            state.touch()
-            # The store appends the snapshot and updates state in one transaction.
-            await self._tasks.save_state(state)
-
-            values = state.model_dump(mode="json")
-            self._start_job(
-                state,
-                token,
-                lambda: self.workflow.stream_recheck(task_id, values),
-            )
-            started = True
-            return state
-        finally:
-            if not started:
-                await self._tasks.release_lock(task_id, token)
+        # Full state keeps the recheck self-contained: after a restart the
+        # in-memory checkpoint is gone and aupdate_state starts from this payload.
+        values = state.model_dump(mode="json")
+        self._start_job(
+            state,
+            token,
+            lambda: self.workflow.stream_recheck(task_id, values),
+        )
+        return state
 
     async def recover_stale_tasks(self) -> int:
         """Fail tasks left RUNNING by a previous process; checkpoints are in-memory."""
@@ -264,22 +238,16 @@ class ExecutionService:
         return state.delivery_package
 
     async def confirm_delivery(self, task_id: str, *, confirmed: bool) -> NewsTaskState:
-        await self._tasks.get_task(task_id)
-        await self._ensure_idle(task_id, wait=True)
-        token = await self._acquire(task_id)
-        try:
-            state = await self._tasks.get_task(task_id)
-            if state.task_status != TaskStatus.PENDING_REVIEW:
-                raise ConflictError("当前任务不在待复核环节")
-            if not confirmed:
-                return state
-            state.task_status = TaskStatus.DELIVERED
-            state.current_stage = WorkflowStage.DELIVERED
-            state.touch()
-            await self._tasks.save_state(state)
+        state = await self._tasks.get_task(task_id)
+        if state.task_status != TaskStatus.PENDING_REVIEW:
+            raise ConflictError("当前任务不在待复核环节")
+        if not confirmed:
             return state
-        finally:
-            await self._tasks.release_lock(task_id, token)
+        state.task_status = TaskStatus.DELIVERED
+        state.current_stage = WorkflowStage.DELIVERED
+        state.touch()
+        await self._tasks.save_state(state)
+        return state
 
     async def list_events(self, task_id: str) -> list[ExecutionLogEntry]:
         return await self._tasks.list_events(task_id)
@@ -318,6 +286,7 @@ class ExecutionService:
                 if current != fingerprint:
                     latest.touch()
                     await self._tasks.save_state(latest)
+                    await self._persist_reports(latest)
                     fingerprint = current
                 job.latest_state = latest
                 if "__interrupt__" in chunk:
@@ -326,6 +295,7 @@ class ExecutionService:
                     latest.paused = True
                     latest.touch()
                     await self._tasks.save_state(latest)
+                    await self._persist_reports(latest)
                     break
         except Exception as exc:
             logger.exception("workflow execution crashed task_id=%s", job.task_id)
@@ -349,9 +319,46 @@ class ExecutionService:
                 latest.paused = False
                 latest.touch()
                 await self._tasks.save_state(latest)
+            await self._persist_reports(latest)
             if self._jobs.get(job.task_id) is job:
                 self._jobs.pop(job.task_id, None)
             await self._tasks.release_lock(job.task_id, token)
+
+    async def _persist_reports(self, state: NewsTaskState) -> None:
+        """把本次运行产生的核查 / 专项检查报告落库；失败不影响主流程。"""
+
+        if self._reports is None:
+            return
+        try:
+            if state.fact_check_report is not None:
+                await self._reports.save_fact_check(
+                    state.task_id, state.fact_check_report
+                )
+            if state.special_check_report is not None:
+                await self._reports.save_special_check(
+                    state.task_id, state.special_check_report
+                )
+        except Exception:
+            logger.exception(
+                "failed to persist reports task_id=%s", state.task_id
+            )
+
+    async def list_fact_check_reports(
+        self, task_id: str, *, version: int | None = None
+    ):
+        if self._reports is None:
+            raise ReportStoreNotConfigured()
+        # 任务必须存在，避免查询到脏数据。
+        await self._tasks.get_task(task_id)
+        return await self._reports.list_fact_check(task_id, version=version)
+
+    async def list_special_check_reports(
+        self, task_id: str, *, version: int | None = None
+    ):
+        if self._reports is None:
+            raise ReportStoreNotConfigured()
+        await self._tasks.get_task(task_id)
+        return await self._reports.list_special_check(task_id, version=version)
 
     @staticmethod
     def _fingerprint(state: NewsTaskState) -> tuple[Any, ...]:
