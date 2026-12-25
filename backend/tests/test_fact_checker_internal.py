@@ -70,6 +70,7 @@ def test_fact_checker_binds_internal_evidence():
     assert claim.result == ClaimVerificationResult.VERIFIED
     assert len(claim.evidence) == 1
     assert claim.evidence[0].document_id == "internal-doc-1"
+    assert claim.evidence[0].chunk_id == "chunk-1"
     assert claim.evidence[0].url is None
     # 内部资料参与核查，说明检索结果确实进了证据池
     assert knowledge.queries == ["某高校已开设人工智能课程"]
