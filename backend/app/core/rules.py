@@ -59,6 +59,22 @@ class SpecialCheckRules:
     sensitive_patterns: tuple[SensitivePattern, ...] = ()
     phrase_rules: tuple[PhraseRule, ...] = ()
 
+    @staticmethod
+    def _boolean(data: dict[str, Any], key: str, default: bool) -> bool:
+        value = data.get(key, default)
+        if not isinstance(value, bool):
+            raise RuleConfigError(f"{key} 必须配置为布尔值")
+        return value
+
+    @staticmethod
+    def _integer(
+        data: dict[str, Any], key: str, default: int, *, minimum: int
+    ) -> int:
+        value = data.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise RuleConfigError(f"{key} 必须是大于等于 {minimum} 的整数")
+        return value
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SpecialCheckRules":
         if not isinstance(data, dict):
@@ -131,15 +147,23 @@ class SpecialCheckRules:
         return cls(
             version=str(data.get("version") or "v1"),
             elements=ElementRules(
-                title_max_chars=int(elements_raw.get("title_max_chars", 40)),
-                content_min_chars=int(elements_raw.get("content_min_chars", 200)),
-                require_source_mention=bool(
-                    elements_raw.get("require_source_mention", True)
+                title_max_chars=cls._integer(
+                    elements_raw, "title_max_chars", 40, minimum=1
                 ),
-                require_sources=bool(elements_raw.get("require_sources", True)),
+                content_min_chars=cls._integer(
+                    elements_raw, "content_min_chars", 200, minimum=0
+                ),
+                require_source_mention=cls._boolean(
+                    elements_raw, "require_source_mention", True
+                ),
+                require_sources=cls._boolean(
+                    elements_raw, "require_sources", True
+                ),
             ),
             format=FormatRules(
-                max_paragraph_chars=int(format_raw.get("max_paragraph_chars", 500)),
+                max_paragraph_chars=cls._integer(
+                    format_raw, "max_paragraph_chars", 500, minimum=1
+                ),
             ),
             internal_terms=internal_terms,
             sensitive_patterns=tuple(patterns),
