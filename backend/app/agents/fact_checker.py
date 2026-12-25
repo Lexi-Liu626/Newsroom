@@ -338,6 +338,7 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
                     source_id=source.source_id,
                     url=source.url,
                     document_id=source.document_id,
+                    chunk_id=source.chunk_id,
                     supporting_excerpt=excerpt or source.title,
                 )
             )
