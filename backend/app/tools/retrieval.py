@@ -183,6 +183,7 @@ def research_sources_from_items(items: list[RetrievalItem], prefix: str) -> list
                 title=item.title.strip() or item.locator,
                 url=item.locator if item.kind == "web" else None,
                 document_id=item.document_id,
+                chunk_id=(item.locator.partition("#")[2] or None),
                 published_at=item.published_at,
                 summary=item.snippet.strip() or None,
                 retrieved_at=item.retrieved_at,
