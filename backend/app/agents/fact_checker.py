@@ -8,7 +8,7 @@ from pydantic import Field, field_validator
 from app.agents.base import BaseAgent
 from app.agents.contracts import FactCheckerInput, FactCheckerOutput
 from app.agents.runtime import complete_validated, dump_json, failure_for
-from app.agents.sources import dedupe_strings, merge_sources
+from app.agents.sources import dedupe_strings, merge_internal_sources, merge_sources
 from app.core.llm import LLMClient, OpenAICompatibleClient
 from app.prompts.loader import load_prompt
 from app.schemas.base import StrictModel
@@ -24,6 +24,7 @@ from app.schemas.enums import (
     ClaimVerificationResult,
     FactCheckOverallResult,
 )
+from app.tools.retrieval import RetrievalItem, RetrievalTool
 from app.tools.search import (
     SearchError,
     SearchHit,
@@ -106,9 +107,11 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
         *,
         llm: LLMClient | None = None,
         search: SearchTool | None = None,
+        internal: RetrievalTool | None = None,
     ) -> None:
         self._llm = llm or OpenAICompatibleClient()
         self._search = search or TavilySearchTool()
+        self._internal = internal
 
     async def run(self, payload: FactCheckerInput) -> FactCheckerOutput:
         logger.info(
@@ -119,15 +122,21 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
         )
         try:
             claims = await self._extract_claims(payload)
-            hits, search_issues = await self._search_evidence(claims)
+            try:
+                hits, search_issues = await self._search_evidence(claims)
+            except SearchNotConfiguredError as exc:
+                if self._internal is None:
+                    raise
+                hits, search_issues = [], [f"网络检索未配置：{exc.message}"]
+            internal_items, internal_issues = await self._search_internal(claims)
             evidence = merge_sources(
-                payload.sources,
-                hits,
-                prefix="EVID",
-                limit=MAX_EVIDENCE,
+                payload.sources, hits, prefix="EVID", limit=MAX_EVIDENCE,
+            )
+            evidence = merge_internal_sources(
+                evidence, internal_items, prefix="DOC", limit=MAX_EVIDENCE,
             )
             finding = await self._verify_claims(
-                payload, claims, evidence, search_issues
+                payload, claims, evidence, [*search_issues, *internal_issues]
             )
             output = FactCheckerOutput(
                 verification_report=finding,
@@ -149,6 +158,32 @@ class FactCheckerAgent(BaseAgent[FactCheckerInput, FactCheckerOutput]):
                 output.error.code if output.error else "unknown",
             )
             return output
+
+    async def _search_internal(
+        self, claims: list[str]
+    ) -> tuple[list[RetrievalItem], list[str]]:
+        if self._internal is None:
+            return [], []
+        semaphore = asyncio.Semaphore(SEARCH_CONCURRENCY)
+
+        async def search_one(claim: str):
+            async with semaphore:
+                return await self._internal.retrieve(
+                    claim, max_results=2
+                )
+
+        results = await asyncio.gather(*(
+            search_one(claim) for claim in claims
+        ), return_exceptions=True)
+        items: list[RetrievalItem] = []
+        issues: list[str] = []
+        for claim, result in zip(claims, results):
+            if isinstance(result, BaseException):
+                issues.append(f"断言「{claim}」内部资料检索失败：{type(result).__name__}")
+                continue
+            items.extend(result.items)
+            issues.extend(result.issues)
+        return items, dedupe_strings(issues)
 
     async def _extract_claims(self, payload: FactCheckerInput) -> list[str]:
         spec = load_prompt("fact_checker", "extract_claims")
