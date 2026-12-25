@@ -39,10 +39,20 @@ class ResearchSource(StrictModel):
     title: str = Field(min_length=1)
     url: str | None = Field(default=None, pattern=URL_PATTERN)
     document_id: str | None = None
+    chunk_id: str | None = None
     publisher: str | None = None
     published_at: datetime | None = None
     summary: str | None = None
     retrieved_at: datetime = Field(default_factory=utc_now)
+
+    @property
+    def locator(self) -> str:
+        if self.url:
+            return self.url
+        if self.document_id:
+            suffix = f"#{self.chunk_id}" if self.chunk_id else ""
+            return f"file:{self.document_id}{suffix}"
+        return ""
 
 
 class ArticleContent(StrictModel):
@@ -60,6 +70,7 @@ class SourceEvidence(StrictModel):
     source_id: str = Field(min_length=1)
     url: str | None = Field(default=None, pattern=URL_PATTERN)
     document_id: str | None = None
+    chunk_id: str | None = None
     supporting_excerpt: str = Field(min_length=1)
 
 
