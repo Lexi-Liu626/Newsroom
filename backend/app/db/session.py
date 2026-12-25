@@ -8,7 +8,10 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.db.base import Base
-from app.models import (\n    ArticleVersionRecord, ExecutionEventRecord, TaskRecord, KnowledgeDocument,\n    KnowledgeChunk, FactCheckReportRecord, SpecialCheckReportRecord,\n)  # noqa: F401
+from app.models import (
+    ArticleVersionRecord, ExecutionEventRecord, TaskRecord, KnowledgeDocument,
+    KnowledgeChunk, FactCheckReportRecord, SpecialCheckReportRecord,
+)  # noqa: F401
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
