@@ -20,7 +20,7 @@ from app.graph.workflow import NewsroomWorkflow
 from app.services.demo_service import DemoService
 from app.services.execution_service import ExecutionService
 from app.services.knowledge_service import KnowledgeService
-from app.services.report_service import SqlReportStore
+from app.services.report_service import InMemoryReportStore, SqlReportStore
 from app.tools.retrieval import InternalRetrievalTool
 from app.services.task_service import TaskService
 from app.services.task_store import TaskStore
@@ -68,8 +68,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        report_store = None
         if task_store is not None:
+            report_store = InMemoryReportStore()
             application.state.task_service = TaskService(task_store)
         else:
             session_factory = await init_db(
