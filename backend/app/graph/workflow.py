@@ -19,6 +19,7 @@ from app.graph.nodes import WorkflowAgents, create_default_agents, make_nodes
 from app.graph.state import NewsTaskState
 from app.schemas import domain as domain_schemas
 from app.schemas import enums as enum_schemas
+from app.schemas import article as article_schemas
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +28,7 @@ RECURSION_LIMIT = 50
 
 def _msgpack_allowlist() -> list[tuple[str, str]]:
     allowlist: list[tuple[str, str]] = []
-    for module in (domain_schemas, enum_schemas):
+    for module in (domain_schemas, enum_schemas, article_schemas):
         for name, value in vars(module).items():
             if isinstance(value, type) and value.__module__ == module.__name__:
                 allowlist.append((module.__name__, name))

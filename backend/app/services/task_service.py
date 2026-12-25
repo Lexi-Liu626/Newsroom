@@ -1,6 +1,7 @@
-from app.core.errors import ConflictError, NotFoundError
+from app.core.errors import BusyError, ConflictError, NotFoundError
 from app.core.utils import generate_id
 from app.graph.state import NewsTaskState
+from app.schemas.article import ArticleVersion
 from app.schemas.domain import ExecutionLogEntry, TaskRequirements
 from app.schemas.enums import TaskStatus, WorkflowStage
 from app.services.task_store import TaskStore
@@ -56,14 +57,21 @@ class TaskService:
         return tasks[start : start + page_size], total
 
     async def cancel_task(self, task_id: str) -> NewsTaskState:
-        state = await self.get_task(task_id)
-        if state.task_status in {TaskStatus.DELIVERED, TaskStatus.TERMINATED}:
-            raise ConflictError(f"任务状态 {state.task_status} 不允许终止")
-        state.task_status = TaskStatus.TERMINATED
-        state.current_stage = WorkflowStage.TERMINATED
-        state.touch()
-        await self._store.update(state)
-        return state
+        await self.get_task(task_id)
+        token = generate_id("CANCEL")
+        if not await self.try_acquire_lock(task_id, token):
+            raise BusyError("任务正在执行，请稍后终止")
+        try:
+            state = await self.get_task(task_id)
+            if state.task_status in {TaskStatus.DELIVERED, TaskStatus.TERMINATED}:
+                raise ConflictError(f"任务状态 {state.task_status} 不允许终止")
+            state.task_status = TaskStatus.TERMINATED
+            state.current_stage = WorkflowStage.TERMINATED
+            state.touch()
+            await self._store.update(state)
+            return state
+        finally:
+            await self.release_lock(task_id, token)
 
     async def list_events(self, task_id: str) -> list[ExecutionLogEntry]:
         await self.get_task(task_id)
@@ -74,6 +82,17 @@ class TaskService:
 
     async def save_state(self, state: NewsTaskState) -> None:
         await self._store.update(state)
+
+    async def list_article_versions(self, task_id: str) -> list[ArticleVersion]:
+        await self.get_task(task_id)
+        return await self._store.list_article_versions(task_id)
+
+    async def get_article_version(self, task_id: str, version: int) -> ArticleVersion:
+        await self.get_task(task_id)
+        snapshot = await self._store.get_article_version(task_id, version)
+        if snapshot is None:
+            raise NotFoundError(f"稿件版本不存在: {version}")
+        return snapshot
 
     async def try_acquire_lock(
         self, task_id: str, token: str, *, ttl_seconds: int = 60

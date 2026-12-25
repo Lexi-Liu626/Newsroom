@@ -27,6 +27,7 @@ from app.agents.special_check import SpecialCheckAgent
 from app.core.llm import LLMClient, OpenAICompatibleClient
 from app.core.utils import generate_id, utc_now
 from app.graph.state import NewsTaskState
+from app.schemas.article import ArticleRevision
 from app.schemas.base import StrictModel
 from app.schemas.domain import (
     ErrorInfo,
@@ -193,11 +194,18 @@ def make_nodes(agents: WorkflowAgents, *, max_revision_rounds: int) -> dict[str,
             return _failed(state, output.error, logs)
         return {
             "draft_article": output.draft,
+            "article_id": state.article_id or generate_id("ART"),
+            "article_version": (state.article_version or 0) + 1,
+            "article_revision": ArticleRevision(
+                editor_name="reporter",
+                change_summary="按退回要求补充资料并重写" if revision else "记者初稿",
+            ),
             "research_sources": output.sources,
             "research_summary": output.research_summary,
             "unverified_claims": output.unverified_claims,
             "edited_article": None,
             "editing_report": None,
+            "editor_source_issues": [],
             "fact_check_report": None,
             "special_check_report": None,
             "delivery_package": None,
@@ -232,6 +240,7 @@ def make_nodes(agents: WorkflowAgents, *, max_revision_rounds: int) -> dict[str,
             EditorInput(
                 task_id=state.task_id,
                 draft=draft,
+                sources=state.research_sources,
                 requirements=state.requirements,
                 revision_request=revision,
                 review_comments=state.review_comments,
@@ -252,8 +261,19 @@ def make_nodes(agents: WorkflowAgents, *, max_revision_rounds: int) -> dict[str,
         return {
             "edited_article": output.edited_article,
             "editing_report": output.editing_report,
+            "editor_source_issues": output.source_issues,
             "article_id": state.article_id or generate_id("ART"),
             "article_version": output.version,
+            "article_revision": ArticleRevision(
+                editor_name="editor",
+                change_summary="；".join(
+                    [
+                        output.editing_report.structure_changes,
+                        output.editing_report.language_changes,
+                        output.editing_report.content_changes,
+                    ]
+                ),
+            ),
             "fact_check_report": None,
             "special_check_report": None,
             "delivery_package": None,
@@ -410,6 +430,7 @@ def make_nodes(agents: WorkflowAgents, *, max_revision_rounds: int) -> dict[str,
                 article_version=state.article_version,
                 fact_check_report=state.fact_check_report,
                 special_check_report=state.special_check_report,
+                editor_source_issues=state.editor_source_issues,
                 revision_round=state.revision_round,
                 max_revision_rounds=max_revision_rounds,
             )
@@ -459,6 +480,7 @@ def make_nodes(agents: WorkflowAgents, *, max_revision_rounds: int) -> dict[str,
                     state.chief_decision.value if state.chief_decision else None
                 ),
                 "review_comments": state.review_comments,
+                "editor_source_issues": state.editor_source_issues,
                 "revision_round": state.revision_round,
                 "fact_check_overall": (
                     state.fact_check_report.overall_result.value

@@ -89,6 +89,8 @@ class ReporterOutput(AgentOutput):
 
 class EditorInput(AgentInput):
     draft: ArticleContent
+    # None keeps existing service callers compatible; [] explicitly means no sources.
+    sources: list[ResearchSource] | None = None
     requirements: TaskRequirements = Field(default_factory=TaskRequirements)
     revision_request: RevisionRequest | None = None
     review_comments: str | None = None
@@ -98,6 +100,7 @@ class EditorInput(AgentInput):
 
 class EditorOutput(AgentOutput):
     edited_article: ArticleContent | None = None
+    source_issues: list[str] = Field(default_factory=list)
     editing_report: EditingReport | None = None
     version: int | None = Field(default=None, ge=2)
 
@@ -179,6 +182,7 @@ class ChiefReviewInput(AgentInput):
     editorial_plan: EditorialPlan
     sources: list[ResearchSource] = Field(default_factory=list)
     edited_article: ArticleContent
+    editor_source_issues: list[str] = Field(default_factory=list)
     article_id: str = Field(min_length=1)
     article_version: int = Field(ge=1)
     fact_check_report: FactCheckReport

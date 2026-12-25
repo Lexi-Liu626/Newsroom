@@ -145,6 +145,7 @@ erDiagram
 | `editing_report` | dict | 编辑说明 | 编辑 |
 | `article_id` | str | 稿件编号 | 工作流 / 编辑 |
 | `article_version` | int | 当前稿件版本号 | 工作流 / 编辑 |
+| `article_revision` | ArticleRevision \| None | 修改者类型、修改说明、版本创建时间；旧快照可为空 | 记者 / 编辑 / 人工编辑服务 |
 | `fact_check_report` | dict | 事实核查报告（绑定稿件版本） | 事实核查 |
 | `special_check_report` | dict | 专项检查报告（绑定任务与稿件版本） | 专项检查 |
 | `chief_decision` | str | 主编审核决策 | 主编 |
@@ -331,7 +332,7 @@ class DeliveryPackage(BaseModel):
 4. **失败输出必须带错误**：Agent 输出状态为 `FAILED` 时必须包含 `error`；状态为 `COMPLETED` 时不得携带 `error`。
 5. **未知字段拒绝**：所有状态与契约模型 `extra="forbid"`，防止模型输出或请求中出现未约定字段。
 
-> 当前数据库实现只落 `tasks` 与 `execution_events` 两张表；稿件版本、来源、核查报告、专项检查报告与交付材料包暂存在 `state_json` 快照中，B、D 模块建表后可按实体拆分。
+> B 模块接入后，数据库有 `tasks`、`execution_events`、`article_versions` 三张表。稿件历史独立追加保存；当前来源、核查报告、专项检查报告与交付材料包仍存在 `state_json` 快照中。稿件规则与接入点见 [稿件管理说明](../06-api/article-management.md)。
 
 ---
 

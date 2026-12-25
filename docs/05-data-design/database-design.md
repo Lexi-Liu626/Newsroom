@@ -9,6 +9,8 @@
 | 状态 | 基线文档 |
 | 关联文档 | [状态设计](state-schema.md)、[工作流设计](../04-workflow/workflow-design.md)、[API 规范](../06-api/api-specification.md) |
 
+> 实现补充（2026-12-19）：下方 SQL 为早期总体设计。当前实际表为 `tasks`、`execution_events` 和 B 新增的 `article_versions`；版本表直接关联 `tasks.task_id`，没有重复创建 `news_tasks` / `articles` 表。实际 ORM 见 `backend/app/models/article_version.py`，保存版本与更新任务同事务，唯一约束为 `(article_id, version_number)`。`editor_name` 为 `reporter` / `editor` / `human`，旧快照缺少操作者时为 `unknown`。系统不执行对外发布。
+
 ---
 
 ## 1. 设计原则

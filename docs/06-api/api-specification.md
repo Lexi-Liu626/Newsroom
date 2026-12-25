@@ -157,6 +157,8 @@
 
 允许状态：除 `DELIVERED`、`TERMINATED` 外的未完成状态。响应 `data.status = "TERMINATED"`。
 
+与执行、编辑、导出共享任务锁；被其他操作占用时返回 HTTP 409、业务码 `2003`。运行中的任务可先暂停，等待当前节点完成、执行锁释放后再终止。
+
 ### 3.5 `POST /api/news/tasks/{task_id}/execute` — 启动执行
 
 仅 `CREATED` 状态且未暂停的任务可执行。接口立即返回 `202 Accepted` 并在后台启动工作流，运行到下一个暂停点（人工审核、待复核、失败或终止）后自动停止；前端通过 `GET /tasks/{id}` 轮询进度。
@@ -226,12 +228,13 @@
 ```json
 {
   "article_id": "ARTICLE_001",
-  "article_version": 2,
+  "task_id": "TASK_001",
+  "version_number": 2,
   "title": "优化后的新闻标题",
   "content": "编辑后的新闻正文……",
-  "status": "EDITED",
   "editor_name": "editor",
-  "updated_at": "..."
+  "change_summary": "调整导语与表达",
+  "created_at": "..."
 }
 ```
 
@@ -239,13 +242,25 @@
 
 返回 `version_number, title, editor_name, change_summary, created_at` 摘要。
 
+响应为 `data.items`，按版本号升序排列，不含正文；每项还包含 `task_id` 和 `article_id`。
+
 ### 4.3 `GET /api/news/tasks/{task_id}/article/versions/{version}` — 指定版本
 
 返回完整 `content` 与 `change_summary`。
 
-> 手动编辑（B-04，待实现）保存新版本后调用执行服务 `submit_manual_edit`：服务清空旧核查、专项检查与交付材料，从 `fact_checker` 重新执行到暂停点，新报告与审核结论绑定新版本。
+### 4.4 `PUT /api/news/tasks/{task_id}/article` — 手动编辑
 
-### 4.4 `GET /api/news/tasks/{task_id}/sources` — 资料来源
+请求：`{"base_version": 2, "title": "新标题", "content": "新正文", "change_summary": "修正措辞"}`。
+
+- 仅 `HUMAN_REVIEW` / `PENDING_REVIEW` 且无运行作业时可编辑；
+- `base_version` 必须等于当前版本，新版本由服务端按当前版本加一生成，客户端不得提交 `version`；
+- 复用 `submit_manual_edit` 清空旧核查、专项检查、审核结果和交付材料，从 `fact_checker` 重新执行；
+- 返回 HTTP 202，`data` 为 `TaskDetail`；通过任务详情轮询重新审核结果；
+- 参数错误 400 / `1001`，资源不存在 404 / `2001`，状态或过期版本冲突 409 / `2002`，执行锁冲突 409 / `2003`。
+
+版本规则及完整调用示例见 [稿件管理说明](article-management.md)。
+
+### 4.5 `GET /api/news/tasks/{task_id}/sources` — 资料来源
 
 ```json
 {
@@ -405,6 +420,12 @@
 
 > 以上交付接口由 C-05 执行服务实现。当前演示控制台使用 `/api/news/demo/tasks/{task_id}/confirm`，语义与 7.2 一致。
 
+### 7.4 `GET /api/news/tasks/{task_id}/article/export?format=txt` — 导出审核稿
+
+仅 `PENDING_REVIEW` / `DELIVERED` 可用。`format` 为 `txt`（默认）或 `md`，其他格式返回 400。校验交付包、审核结论、核查与专项检查报告和历史版本的一致性后，返回该版本的 UTF-8 文件；不改写正文，不推进状态，不调用对外发布接口。
+
+成功响应为文件字节，不套 JSON 统一响应；响应头包含 `Content-Disposition`、`X-Article-Version`、`Cache-Control: no-store`。错误仍使用统一 JSON 响应。人工编辑后旧交付包失效，新版本重新审核通过之前不能导出审核稿。
+
 ---
 
 ## 8. 执行日志与进度
@@ -484,6 +505,11 @@
 | `GET` | `/api/news/tasks/{task_id}/delivery` | 已实现 | 返回完整交付材料包 |
 | `POST` | `/api/news/tasks/{task_id}/delivery/confirm` | 已实现 | 确认交付置为 `DELIVERED`，拒绝时保持 `PENDING_REVIEW` |
 | `GET` | `/api/news/tasks/{task_id}/events` | 已实现 | 返回 Agent 执行事件列表 |
+| `GET` | `/api/news/tasks/{task_id}/article` | 已实现（B） | 返回当前不可变稿件版本，版本字段为 `version_number` |
+| `GET` | `/api/news/tasks/{task_id}/article/versions` | 已实现（B） | 返回版本摘要 `data.items` |
+| `GET` | `/api/news/tasks/{task_id}/article/versions/{version}` | 已实现（B） | 指定版本全文 |
+| `PUT` | `/api/news/tasks/{task_id}/article` | 已实现（B） | 基准版本校验、保存新版本并后台重新核查 |
+| `GET` | `/api/news/tasks/{task_id}/article/export` | 已实现（B） | 按交付版本下载 TXT / Markdown |
 | `GET` | `/api/news/demo/meta` | 演示 | 联调页配置信息 |
 | `POST` | `/api/news/demo/tasks` | 演示 | 启动演示任务（进程内运行工作流） |
 | `GET` | `/api/news/demo/tasks/{task_id}` | 演示 | 演示任务快照（阶段、中断、核查、专项检查、交付材料） |
@@ -526,5 +552,4 @@ C-05 已补齐执行、暂停、恢复、人工审核、交付确认与执行事
 - JWT 角色权限细化（当前无鉴权）；
 - `Idempotency-Key`、限流、审计日志；
 - 持久化 Checkpointer（进行中的任务在重启后无法续跑，人工编辑可重建检查点）；
-- B 的手动编辑与版本列表接口；
 - SSE 进度事件。

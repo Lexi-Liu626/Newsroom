@@ -1,0 +1,115 @@
+{
+  "method": "Real local Uvicorn HTTP API + real DeepSeek/Tavily + isolated SQLite; separate temporary settings",
+  "model": "deepseek-flash",
+  "started_utc": "2026-12-19T15:44:33.380558+00:00",
+  "finished_utc": "2026-12-19T15:46:23.551791+00:00",
+  "task_id": "TASK_A91553FA1D36",
+  "passed": true,
+  "checks": [
+    {
+      "name": "temporary_deepseek_configuration",
+      "passed": true
+    },
+    {
+      "name": "isolated_backend_health",
+      "passed": true
+    },
+    {
+      "name": "create_task_201",
+      "passed": true
+    },
+    {
+      "name": "execute_202",
+      "passed": true
+    },
+    {
+      "name": "reporter_and_editor_history_saved",
+      "passed": true
+    },
+    {
+      "name": "manual_edit_202",
+      "passed": true
+    },
+    {
+      "name": "manual_version_incremented",
+      "passed": true
+    },
+    {
+      "name": "old_reports_and_delivery_invalidated",
+      "passed": true
+    },
+    {
+      "name": "export_blocked_during_recheck",
+      "passed": true
+    },
+    {
+      "name": "new_article_approved",
+      "passed": true
+    },
+    {
+      "name": "reports_and_delivery_bind_approved_version",
+      "passed": true
+    },
+    {
+      "name": "old_version_1_unchanged",
+      "passed": true
+    },
+    {
+      "name": "old_version_2_unchanged",
+      "passed": true
+    },
+    {
+      "name": "manual_text_saved_exactly",
+      "passed": true
+    },
+    {
+      "name": "export_txt_200",
+      "passed": true
+    },
+    {
+      "name": "export_txt_version_header",
+      "passed": true
+    },
+    {
+      "name": "export_txt_exact_saved_title_body",
+      "passed": true
+    },
+    {
+      "name": "export_txt_package_references",
+      "passed": true
+    },
+    {
+      "name": "export_md_200",
+      "passed": true
+    },
+    {
+      "name": "export_md_version_header",
+      "passed": true
+    },
+    {
+      "name": "export_md_exact_saved_title_body",
+      "passed": true
+    },
+    {
+      "name": "export_md_package_references",
+      "passed": true
+    },
+    {
+      "name": "download_does_not_change_task",
+      "passed": true
+    },
+    {
+      "name": "stale_edit_rejected",
+      "passed": true
+    },
+    {
+      "name": "stale_edit_does_not_block_export",
+      "passed": true
+    }
+  ],
+  "manual_version": 3,
+  "approved_version": 5,
+  "export_txt_sha256": "1966b0eb1c563585b6c2e0b1e0fafbd31eb7edb6f53981582d13159015a0c46a",
+  "export_md_sha256": "b51398f2b64d4128f0c6acf09abcf1f3edb6ee1ba75ceac3b5faacc95fe5bb7d",
+  "primary_env_unchanged": true
+}
